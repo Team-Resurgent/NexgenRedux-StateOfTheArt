@@ -86,7 +86,7 @@ class Main : Screen
                               Assets::texture("asset:card3.png"), Assets::texture("asset:card4.png"),
                               Assets::texture("asset:card5.png") };
     Sound@ hit = Assets::sound("asset:hit.wav");
-    Texture@ picture = Assets::texture("asset:picture.png");
+    Texture@ picture = Assets::texture("asset:picture_hd.png");
     Pictures dancers;
     Texture@ pattern = Assets::texture("asset:pattern.png");
     Sound@ theme = Assets::sound("asset:main.mod");
@@ -425,8 +425,8 @@ class Main : Screen
         float light = vblank < PICTURE_OUT ? 1 : 1 - (vblank - PICTURE_OUT) / 16.0f;
         light = light < 0 ? 0 : light;
         if (arrived < 1)
-            c.rect(203.6f, 42.2f, 872.7f, 635.6f, amiga(0xBDE));
-        c.image(picture, 203.6f, 42.2f, 872.7f, 635.6f, Color(light, light, light, arrived < 1 ? arrived : 1));
+            c.rect(0, 0, 1280, 720, amiga(0xAEF));
+        c.image(picture, 0, 0, 1280, 720, Color(light, light, light, arrived < 1 ? arrived : 1));
     }
 
     uint path(uint at) { paths.position = at; return paths.readU16(); }
