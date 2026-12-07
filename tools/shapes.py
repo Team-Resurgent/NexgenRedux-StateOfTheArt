@@ -58,10 +58,45 @@ def on_screen(point, zoomed):
     return min(max(x, 0), 352), y
 
 
+def carried(shapes):
+    """What the foot of the picture cuts off ends a few lines short of it, level or on a slant, which shows on a big
+    screen. Each such edge, with nothing of its plane below it, is taken down past the bottom."""
+    edges = {}
+    for plane, points in shapes:
+        edges.setdefault(plane, []).extend(zip(points, points[1:] + points[:1]))
+
+    def lowest(plane, a, b):
+        left, right = sorted((a, b))
+        for c, d in edges[plane]:
+            (x0, y0), (x1, y1) = sorted((c, d))
+            low, high = max(x0, left[0]), min(x1, right[0])
+            if high - low <= 0.01 or {c, d} == {a, b}:
+                continue
+            for x in (low, high):
+                other = y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+                this = left[1] + (right[1] - left[1]) * (x - left[0]) / (right[0] - left[0])
+                if other > this + 0.01:
+                    return False
+        return True
+
+    done = []
+    for plane, points in shapes:
+        outline = []
+        for a, b in zip(points, points[1:] + points[:1]):
+            outline.append(a)
+            width, high = abs(b[0] - a[0]), min(a[1], b[1])
+            # The higher ones only where wide, as a cut leg or wrist is and a pointed foot is not.
+            if (width > 0.01 and abs(b[1] - a[1]) <= 0.35 * width and (high >= 282 or high >= 276 and width >= 6)
+                    and lowest(plane, a, b)):
+                outline += [(a[0], 292), (b[0], 292)]
+        done.append((plane, outline))
+    return done
+
+
 def trapezoids(shapes):
     """Even-odd fill of each plane, as [mask, top, bottom, top left, top right, bottom left, bottom right]."""
     edges = []
-    for plane, points in shapes:
+    for plane, points in carried(shapes):
         for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]):
             if y0 != y1:
                 if y0 > y1:
