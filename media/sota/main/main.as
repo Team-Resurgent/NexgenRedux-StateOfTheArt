@@ -26,7 +26,7 @@ const int MUSIC_AT = 110;         // estimated: the original starts it once its 
 
 
 
-// The intro's pictures, already cut into trapezoids by tools/shapes.py.
+// The intro's pictures, already cut into trapezoids.
 class Pictures
 {
     Packed@ reader;
@@ -77,7 +77,7 @@ class Pictures
         reader.readTrapezoids(corners, masks, count, placed, sy, overlap);
     }
 
-    // A picture of tools/cells.py, its pieces already where they go on the screen.
+    // A picture of grid.pieces, its pieces already where they go on the screen.
     void pieces(int index, array<Vec2> &inout corners, array<uint> &inout tags)
     {
         if (placed.length() == 0)
@@ -92,7 +92,7 @@ class Pictures
     }
 }
 
-// The curved outlines of tools/outlines.py: each picture's shapes, point for point with the next picture's, blended and
+// The curved outlines for the modern look: each picture's shapes, point for point with the next picture's, blended and
 // cut into triangles. The solid shapes in one list, the holes in them in another, drawn after.
 class Curves
 {
