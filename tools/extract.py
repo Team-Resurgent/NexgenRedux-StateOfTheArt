@@ -6,6 +6,7 @@ from pathlib import Path
 
 import brite
 import echo
+import ending
 import finale
 import grid
 import mirror
@@ -284,3 +285,22 @@ save("last.pal", struct.pack(">64H", *brite.fourth_palettes(code)))
 code = tracks(146, 8)
 save("finale.bin", shapes.pack(finale.convert(code)))
 save("finale.colours", finale.colours(code))
+
+# The ending, and its paths through the ring pattern.
+code, data = tracks(88, 2), tracks(154, 6)
+pictures, steps = ending.convert(code, data)
+save("ending.bin", shapes.pack(pictures))
+save("ending.steps", steps)
+save("ending.paths", code[0x12D8:0x1A7A])
+
+# The closing picture: 352x280 in 2 planes, each row starting 2 bytes in, with a block of 47 rows laid into the first
+# plane, stored inverted.
+screen = bytearray(unpack(code[0x1A7A:]))
+for row in range(47):
+    at = 40 * 44 + 2 + 44 * row
+    block = code[0x1C16 + 40 * row:0x1C16 + 40 * (row + 1)]
+    screen[at:at + 44] = bytes([255, 255]) + bytes(b ^ 255 for b in block) + bytes([255, 255])
+screen += bytes(2)
+planes = b"".join(screen[plane * 0x3020 + 2 + 44 * y:plane * 0x3020 + 46 + 44 * y]
+                  for plane in range(2) for y in range(280))
+png("end.png", 352, 280, pixels(planes, 2, 352, 280), rgb([0x000, 0xFFF, 0xABE, 0xFFF]))

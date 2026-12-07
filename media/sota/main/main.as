@@ -19,6 +19,8 @@ const int FIRE_END = BROWN_END + 1618;   // and a third time, longer
 const int MIRROR_END = FIRE_END + 816;   // layered shapes, between white flashes
 const int LAST_END = MIRROR_END + 1041;  // half-brite echoes once more, paling to white
 const int FINALE_END = LAST_END + 1385;  // the long last dance
+const int ENDING_END = FINALE_END + 1716; // the last dancer, quickening and strobing; the music stops here
+const int DEMO_END = ENDING_END + 500;    // the original stays on its closing picture; here it starts again
 const int MUSIC_AT = 110;         // estimated: the original starts it once its tracks have loaded
 
 // The intro's pictures, already cut into trapezoids by tools/shapes.py.
@@ -139,6 +141,13 @@ class Main : Screen
     array<Vec2> finaleCorners;
     array<uint> finaleMasks;
     int finaleShown = -1;
+    Pictures endings;
+    Packed@ endingSteps;
+    Packed@ endingPaths;
+    Texture@ closing = Assets::texture("asset:end.png");
+    array<Vec2> endingCorners;
+    array<uint> endingMasks;
+    int endingShown = -1;
     Pictures blues;
     Packed@ bluePaths;
     array<Texture@> blueMasks = { Assets::picture(960, 720), Assets::picture(960, 720), Assets::picture(960, 720) };
@@ -185,6 +194,11 @@ class Main : Screen
         finales.load("asset:finale.bin");
         @finaleColours = Packed(Assets::read("asset:finale.colours"));
         finaleColours.bigEndian = true;
+        endings.load("asset:ending.bin");
+        @endingSteps = Packed(Assets::read("asset:ending.steps"));
+        endingSteps.bigEndian = true;
+        @endingPaths = Packed(Assets::read("asset:ending.paths"));
+        endingPaths.bigEndian = true;
         blues.load("asset:blue.bin");
         @bluePaths = Packed(Assets::read("asset:blue.paths"));
         bluePaths.bigEndian = true;
@@ -214,8 +228,9 @@ class Main : Screen
             playing = true;
         }
         // Past what is ported: start again.
-        if (vblank >= FINALE_END)
+        if (vblank >= DEMO_END)
         {
+            endingShown = -1;
             finaleShown = -1;
             lastShown = -1;
             mirrorShown = -1;
@@ -233,6 +248,8 @@ class Main : Screen
             playing = false;
         }
 
+        if (vblank >= ENDING_END && themed)
+            voice.stop(0);
         if (vblank >= CARDS_END)
         {
             card = -1;
@@ -282,6 +299,16 @@ class Main : Screen
     void draw(Canvas@ c)
     {
         c.design(1280, 720);
+        if (vblank >= ENDING_END)
+        {
+            drawClosing(c);
+            return;
+        }
+        if (vblank >= FINALE_END)
+        {
+            drawEnding(c);
+            return;
+        }
         if (vblank >= LAST_END)
         {
             drawFinale(c);
@@ -714,6 +741,64 @@ class Main : Screen
             }
             c.mesh(null, points, points, White, triangles, colors);
         }
+    }
+
+    void drawEnding(Canvas@ c)
+    {
+        int since = vblank - FINALE_END;
+        endingSteps.position = since / 2 * 20;
+        int number = endingSteps.readU16();
+        bool on = endingSteps.readU16() != 0;
+        array<uint> palette(8);
+        for (uint i = 0; i < 8; i++)
+            palette[i] = endingSteps.readU16();
+        if (number != endingShown)
+        {
+            endings.decode(number, endingCorners, endingMasks, 0);
+            endingShown = number;
+        }
+
+        uint n = since + 2;
+        float x = endingPath(6 * n % 1000), ya = endingPath(1000 + 4 * n % 954), yb = endingPath(1000 + 6 * n % 954);
+        masksOfPattern(c, x, ya, yb);
+        c.design(1280, 720);
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        // Switched off, the screen is all the first colour.
+        if (!on)
+        {
+            c.rect(160, 0, 960, 720, amiga(palette[0]));
+            return;
+        }
+
+        array<Vec2> stage = { Vec2(160, 0), Vec2(1120, 0), Vec2(1120, 720), Vec2(160, 720) };
+        array<uint> two = { 0, 1, 2, 0, 2, 3 };
+        array<uint> behind = { palette[0], palette[2], palette[4], palette[6] };
+        four(c, stage, two, behind);
+
+        array<uint> triangles;
+        for (uint i = 0; i < endingMasks.length() && i < 1024; i++)
+        {
+            uint at = i * 4;
+            triangles.insertLast(at); triangles.insertLast(at + 1); triangles.insertLast(at + 2);
+            triangles.insertLast(at); triangles.insertLast(at + 2); triangles.insertLast(at + 3);
+        }
+        array<uint> inside = { palette[1], palette[3], palette[5], palette[7] };
+        if (triangles.length() > 0)
+            four(c, endingCorners, triangles, inside);
+        // The window is ten lines short of the other parts'.
+        c.rect(160, 720 * 280.0f / 290, 960, 720 * 10.0f / 290, amiga(palette[0]));
+    }
+
+    float endingPath(uint at) { endingPaths.position = at; return endingPaths.readU16(); }
+
+    // The closing picture comes out of white.
+    void drawClosing(Canvas@ c)
+    {
+        float arrived = (vblank - ENDING_END) / 14.0f;
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        c.image(closing, 160, 0, 960, 720 * 280.0f / 290);
+        if (arrived < 1)
+            c.rect(160, 0, 960, 720 * 280.0f / 290, Color(1, 1, 1, 1 - arrived));
     }
 
     void drawFinale(Canvas@ c)
