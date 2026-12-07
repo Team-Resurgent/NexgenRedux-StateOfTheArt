@@ -225,6 +225,13 @@ class Main : Screen
     void update(float dt)
     {
         time += dt;
+        // The pictures keep to the music: a stalled frame drops time, but the tune plays on.
+        if ((playing || themed) && voice.playing)
+        {
+            float heard = (themed ? CARDS_END : MUSIC_AT) / float(VBLANK) + voice.position;
+            if (heard - time > 0.05f || time - heard > 0.05f)
+                time = heard;
+        }
         vblank = int(time * VBLANK);
         if (!playing && vblank >= MUSIC_AT && vblank < END && music.ready)
         {
