@@ -55,4 +55,4 @@ def convert(code):
                       for _, points in shapes.frame(data, frames[at])])
         at += 1
     # A picture is shown on the tick after the one that draws it.
-    return drawn
+    return [shapes.cornered(picture) for picture in drawn]

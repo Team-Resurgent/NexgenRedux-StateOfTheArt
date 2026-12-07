@@ -97,6 +97,22 @@ def carried(shapes):
     return done
 
 
+def cornered(shapes):
+    """A few drawings leave out the corner of the picture their outline goes round, and close straight across from a
+    side to the foot, which cuts a big wedge out of the dancer. The corner is put back."""
+    done = []
+    for plane, points in shapes:
+        outline = []
+        for a, b in zip(points, points[1:] + points[:1]):
+            outline.append(a)
+            foot, side = (a, b) if a[1] > b[1] else (b, a)
+            if (foot[1] >= 287 and side[1] < 270 and (side[0] <= 1 or side[0] >= 349)
+                    and abs(foot[0] - side[0]) >= 150):
+                outline.append((side[0], foot[1]))
+        done.append((plane, outline))
+    return done
+
+
 def trapezoids(shapes):
     """Even-odd fill of each plane, as [mask, top, bottom, top left, top right, bottom left, bottom right]."""
     edges = []
