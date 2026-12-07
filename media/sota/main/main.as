@@ -214,7 +214,11 @@ class Main : Screen
     uint wideBy = small ? 640 : 1920, highBy = small ? 360 : 1080;
     string art = small ? "_sd.png" : "_hd.png";   // pictures: the Xbox has a set at half the size
     Curves danceCurves, blueCurves, finaleCurves;
-    Texture@ figure = Assets::picture(small ? 640 : 1920, small ? 360 : 1080);   // the last dance's blocks of colour
+    // Colour grids as tiny pictures, which the graphics chip does the blending of: the blocks, a point to each, out to
+    // the sides in a mirror; and the colour where blocks meet, the mean of those that do.
+    Texture@ blockMap = Assets::picture(21, 17);
+    Texture@ behindMap = Assets::picture(22, 18);
+    Texture@ insideMap = Assets::picture(22, 18);
     Effect@ look = Assets::effect("asset:modern.fx");
     Texture@ silhouette = Assets::picture(320, 180);   // small, so it is soft when drawn large
     Sound@ music = Assets::sound("asset:music.mod");
@@ -301,10 +305,10 @@ class Main : Screen
     int vblank = 0;
     int shown = -1;
     bool playing = false;
-    // The colour grid for the plain look: the cells behind, and the colour of each tag in grid.pieces.
-    array<Vec2> cellCorners;
-    array<uint> cellColours;
-    array<Color> cellBehind, cellInside, amigaColours;
+    // The colour grids: the blocks' corners in their pictures, and the colour of each tag in grid.pieces.
+    array<Vec2> mapCorners, gridPlaces;
+    array<uint> cellColours, gridTriangles;
+    array<Color> cellBehind, cellInside, amigaColours, dancerOnly;
 
     Main()
     {
@@ -467,7 +471,7 @@ class Main : Screen
 
     void spreadHalo(Canvas@ c, const Color &in colour, float strength)
     {
-        c.design(1280, 720);
+        screen(c);
         // Drawn many times, a little off each way: thickest close in.
         for (uint ring = 1; ring <= 3; ring++)
             for (uint turn = 0; turn < 8; turn++)
@@ -517,31 +521,49 @@ class Main : Screen
         return kept;
     }
 
-    // Draws the part on show, then puts the modern look's camera over it.
+    // The camera: how far zoomed in, and how far it has drifted, as parts of the screen.
+    float zoom = 1, driftX = 0, driftY = 0;
+
+    // The design's screen. The plain look moves its camera here, with no shader to do it afterwards.
+    void screen(Canvas@ c)
+    {
+        c.design(1280, 720);
+        if (modern)
+            return;
+        c.clip(0, 0, 1280, 720);
+        c.translate(640, 360);
+        c.scale(zoom, zoom);
+        c.translate(-640 - driftX * 1280, -360 - driftY * 720);
+    }
+
+    // Draws the part on show with the camera on it, and the flash between parts.
     void draw(Canvas@ c)
     {
-        drawPart(c);
-        if (!modern)
-            return;
         // Not over the cards, the words, the cube or the pictures: lettering stays as sharp and still as it is.
         bool words = (vblank >= DANCE_END && vblank < STRIPS_END) || (vblank >= BRITE_END && vblank < STRIPS2_END);
         bool cube = vblank >= FIRE_END && vblank < MIRROR_END;
         bool dancing = (vblank < END || (vblank >= CARDS_END && vblank < ENDING_END && !words)) && !cube;
 
-        // A slow drift, which the zoom leaves room for.
-        float zoom = 1, x = 0, y = 0;
-        if (dancing)
-        {
-            zoom = 1.02f;
-            x = 0.008f * sin(time * 0.43f);
-            y = 0.007f * sin(time * 0.31f + 1);
-        }
-        // Into each new part with a flash and a lurch.
+        // A slow drift, which the zoom leaves room for, and into each new part a flash and a lurch.
         float cut = transition();
-        look.set(0, zoom + 0.07f * cut);
-        look.set(1, x);
-        look.set(2, y);
-        look.set(3, 0.85f * cut * cut);
+        zoom = (dancing ? 1.02f : 1) + 0.07f * cut;
+        driftX = dancing ? 0.008f * sin(time * 0.43f) : 0;
+        driftY = dancing ? 0.007f * sin(time * 0.31f + 1) : 0;
+        drawPart(c);
+        float flash = 0.85f * cut * cut;
+        if (!modern)
+        {
+            if (flash > 0)
+            {
+                c.design(1280, 720);
+                c.rect(0, 0, 1280, 720, Color(1, 1, 1, flash));
+            }
+            return;
+        }
+        look.set(0, zoom);
+        look.set(1, driftX);
+        look.set(2, driftY);
+        look.set(3, flash);
         look.set(4, dancing ? 1.0f : 0.0f);
         c.effect(look);
     }
@@ -565,8 +587,7 @@ class Main : Screen
     // Nearer than what is behind them, the curved dancers are a little larger and sway against it.
     void stand(Curves@ curves)
     {
-        curves.sway = modern ? 14 * sin(time * 0.7f) : 0;
-        curves.grown = modern ? 1.04f : 1;
+        curves.sway = 14 * sin(time * 0.7f);
     }
 
     void update(float dt)
@@ -657,7 +678,7 @@ class Main : Screen
 
     void drawPart(Canvas@ c)
     {
-        c.design(1280, 720);
+        screen(c);
         if (vblank >= ENDING_END)
         {
             drawClosing(c);
@@ -856,7 +877,7 @@ class Main : Screen
             c.endPicture();
         }
 
-        c.design(1280, 720);
+        screen(c);
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
         mix(c, stage, two, x, ya, yb, 0x170, 0x707, 0x711, light);
 
@@ -938,7 +959,7 @@ class Main : Screen
         uint n = since + 2;
         float x = bluePath(6 * n % 1000), ya = bluePath(1000 + 4 * n % 954), yb = bluePath(1000 + 6 * n % 954);
         masksOfPattern(c, x, ya, yb);
-        c.design(1280, 720);
+        screen(c);
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
 
         // The picture number decides the colours: every 11th they are negated, as the original does.
@@ -1090,6 +1111,22 @@ class Main : Screen
         fill(c, echoCorners, echoMasks, echoColours, inverted ? 0xFFF : 0);
     }
 
+    // The blocks of a colour grid running into one another, out to the sides in a mirror.
+    void blocks(Canvas@ c, const array<Color> &in cells)
+    {
+        const float wide = 960.0f / 15, high = 720.0f / 17;
+        for (int row = 0; row < 17; row++)
+            for (int column = -3; column < 18; column++)
+            {
+                float x = 160 + column * wide, y = row * high;
+                array<Vec2> square = { Vec2(x, y), Vec2(x + wide, y), Vec2(x + wide, y + high), Vec2(x, y + high) };
+                array<Color> tints = { meeting(cells, column, row), meeting(cells, column + 1, row),
+                                       meeting(cells, column + 1, row + 1), meeting(cells, column, row + 1) };
+                array<uint> halves = { 0, 1, 2, 0, 2, 3 };
+                c.mesh(null, square, square, White, halves, tints);
+            }
+    }
+
     void drawGrid(Canvas@ c)
     {
         int tick = (vblank - ECHO_END) / 2;
@@ -1168,22 +1205,26 @@ class Main : Screen
         amigaColours.resize(4096);
         for (uint i = 0; i < 4096; i++)
             amigaColours[i] = amiga(i);
-        const float wide = 960.0f / 15, high = 720.0f / 17;
         for (int row = 0; row < 17; row++)
             for (int column = -3; column < 18; column++)
             {
-                float x = 160 + column * wide, y = row * high;
-                cellCorners.insertLast(Vec2(x, y));
-                cellCorners.insertLast(Vec2(x + wide, y));
-                cellCorners.insertLast(Vec2(x + wide, y + high));
-                cellCorners.insertLast(Vec2(x, y + high));
+                float x = column + 3, y = row;
+                mapCorners.insertLast(Vec2(x, y));
+                mapCorners.insertLast(Vec2(x + 1, y));
+                mapCorners.insertLast(Vec2(x + 1, y + 1));
+                mapCorners.insertLast(Vec2(x, y + 1));
                 cellColours.insertLast(row * 15 + (column < 0 ? -1 - column : column > 14 ? 29 - column : column));
             }
+        dancerOnly.resize(cells + 1);
+        for (uint i = 0; i < cells; i++)
+            dancerOnly[i] = Color(0, 0, 0, 0);
+        dancerOnly[cells] = Color(0, 0, 0);
         cellBehind.resize(cells);
         cellInside.resize(cells + 1);
         cellInside[cells] = Color(0, 0, 0);
     }
 
+    // The Xbox's grid: its pieces are already cut, and the echo is filled from a picture of the colours inside.
     void drawPlainGrid(Canvas@ c, int tick)
     {
         const uint cells = 15 * 17;
@@ -1195,11 +1236,32 @@ class Main : Screen
                 cellBehind[i] = amigaColours[gridColours.readU16() & 4095];
             for (uint i = 0; i < cells; i++)
                 cellInside[i] = amigaColours[gridColours.readU16() & 4095];
+            places(gridPlaces, gridCorners);
+            quadsAsTriangles(gridTriangles, gridMasks.length());
             gridShown = tick;
         }
+        map(c, behindMap, cellBehind);
+        map(c, insideMap, cellInside);
+        screen(c);
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        c.quads(cellCorners, cellColours, cellBehind);
-        c.quads(gridCorners, gridMasks, cellInside);
+        stretch(c, behindMap);
+        if (gridMasks.length() == 0)
+            return;
+        // Every piece from the picture, then the dancer's own black over it.
+        c.mesh(insideMap, gridCorners, gridPlaces, White, gridTriangles);
+        c.quads(gridCorners, gridMasks, dancerOnly);
+    }
+
+    // Two triangles for each four-cornered piece, as many as there are pieces.
+    void quadsAsTriangles(array<uint> &inout triangles, uint quads)
+    {
+        for (uint i = triangles.length() / 6; i < quads; i++)
+        {
+            uint at = i * 4;
+            triangles.insertLast(at); triangles.insertLast(at + 1); triangles.insertLast(at + 2);
+            triangles.insertLast(at); triangles.insertLast(at + 2); triangles.insertLast(at + 3);
+        }
+        triangles.resize(quads * 6);
     }
 
     float within(float x, float low, float high) { return x < low ? low : x > high ? high : x; }
@@ -1231,7 +1293,7 @@ class Main : Screen
         uint n = since + 2;
         float x = endingPath(6 * n % 1000), ya = endingPath(1000 + 4 * n % 954), yb = endingPath(1000 + 6 * n % 954);
         masksOfPattern(c, x, ya, yb);
-        c.design(1280, 720);
+        screen(c);
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
         // Switched off, the screen is all the first colour.
         if (!on)
@@ -1283,17 +1345,9 @@ class Main : Screen
             finaleBlocks(tick);
             finaleShown = tick;
         }
-        // The blocks go into a picture first: the dancer's inside is filled from it.
-        if (!c.beginPicture(figure, Color(0, 0, 0)))
-            return;
-        c.design(1280, 720);
-        if (modern)
-            blocks(c, finaleCells);
-        else
-            c.quads(cellCorners, cellColours, finaleCells);
-        c.endPicture();
-        c.design(1280, 720);
-        c.image(figure, 0, 0, 1280, 720);
+        map(c, behindMap, finaleCells);
+        screen(c);
+        stretch(c, behindMap);
 
         float at = (time * VBLANK - LAST_END) / 2;
         int last = finaleCurves.frames.length() - 1;
@@ -1328,8 +1382,8 @@ class Main : Screen
             blendPoints(moved, points, points, 0, Vec2(1, 1), move);
             c.mesh(null, moved, moved, Color(0, 0, 0), triangles);
         }
-        blendPoints(moved, points, points, 0, Vec2(1.0f / 1280, 1.0f / 720));
-        c.mesh(figure, points, moved, White, triangles);
+        places(moved, points);
+        c.mesh(behindMap, points, moved, White, triangles);
     }
 
     // The picture's colours: 17 rows of 15 blocks. The data has a colour for each of 290 lines, the blocks of a row one
@@ -1348,20 +1402,38 @@ class Main : Screen
             }
     }
 
-    // The blocks of a colour grid running into one another, out to the sides in a mirror.
-    void blocks(Canvas@ c, const array<Color> &in cells)
+    // Draws a grid's colours into its picture of where blocks meet: read between four blocks, a point is their mean.
+    void map(Canvas@ c, Texture@ to, const array<Color> &in cells)
+    {
+        if (!c.beginPicture(blockMap, Color(0, 0, 0)))
+            return;
+        c.design(21, 17);
+        c.quads(mapCorners, cellColours, cells);
+        c.endPicture();
+        if (!c.beginPicture(to, Color(0, 0, 0)))
+            return;
+        c.design(22, 18);
+        array<Vec2> all = { Vec2(0, 0), Vec2(22, 0), Vec2(22, 18), Vec2(0, 18) };
+        const float left = -0.5f / 21, right = 21.5f / 21, top = -0.5f / 17, bottom = 17.5f / 17;
+        array<Vec2> uvs = { Vec2(left, top), Vec2(right, top), Vec2(right, bottom), Vec2(left, bottom) };
+        array<uint> two = { 0, 1, 2, 0, 2, 3 };
+        c.mesh(blockMap, all, uvs, White, two);
+        c.endPicture();
+    }
+
+    // The picture over the screen, its points where the blocks' corners are.
+    void stretch(Canvas@ c, Texture@ from)
     {
         const float wide = 960.0f / 15, high = 720.0f / 17;
-        for (int row = 0; row < 17; row++)
-            for (int column = -3; column < 18; column++)
-            {
-                float x = 160 + column * wide, y = row * high;
-                array<Vec2> square = { Vec2(x, y), Vec2(x + wide, y), Vec2(x + wide, y + high), Vec2(x, y + high) };
-                array<Color> tints = { meeting(cells, column, row), meeting(cells, column + 1, row),
-                                       meeting(cells, column + 1, row + 1), meeting(cells, column, row + 1) };
-                array<uint> halves = { 0, 1, 2, 0, 2, 3 };
-                c.mesh(null, square, square, White, halves, tints);
-            }
+        c.image(from, 160 - 3.5f * wide, -0.5f * high, 22 * wide, 18 * high);
+    }
+
+    // Where in a grid's picture each point of the screen looks.
+    void places(array<Vec2> &inout found, const array<Vec2> &in points)
+    {
+        const float wide = 960.0f / 15, high = 720.0f / 17, across = 22 * wide, down = 18 * high;
+        blendPoints(found, points, points, 0, Vec2(1 / across, 1 / down),
+                    Vec2((3.5f * wide - 160) / across, 0.5f * high / down));
     }
 
     void drawLast(Canvas@ c)
