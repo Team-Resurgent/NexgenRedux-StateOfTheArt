@@ -1,7 +1,7 @@
-"""The layered shapes (code on tracks 134 to 138): two layers a picture, and the picture before it under them."""
+"""The layered shapes (code on tracks 134 to 138): the colours and timing from the disk, the pictures from lattice.py."""
 import struct
 
-import shapes
+import lattice
 
 BASE = 0x4C000
 TICKS = 408  # one every other vblank, for the part's 816
@@ -12,32 +12,28 @@ def palettes(code):
     return struct.unpack_from(">48H", code, 0x4D42C - BASE)
 
 
-def convert(code):
-    data = code[0x4D49C - BASE:]
-    frames = shapes.sequence(data)
-    count = len(frames)
+def convert():
+    """The part's pictures, packed as shapes.pack() does."""
+    views = [lattice.view(*camera) for camera in lattice.cameras()]
+    flips = {"down": lambda p: (p[0], 720 - p[1]), "across": lambda p: (1280 - p[0], p[1])}
+    count = len(views)
+    # The disk's order: forwards upside down, back again mirrored (from a little short of the end), then forwards.
+    order = [(at, "down") for at in range(count)]
+    order += [(at, "across") for at in range(count - 5, 0, -1)]
+    order += [(at, "down") for at in range(count)]
 
-    def upside_down(point):
-        return (point[0] * 351 / 256, max(0, (204 - point[1]) * 289 / 204))
+    def flipped(at, way):
+        # A mirrored polygon is wound the other way: turned back round.
+        return [(value, [flips[way](p) for p in poly][::-1]) for value, poly in views[at]]
 
-    def left_to_right(point):
-        return ((256 - point[0]) * 351 / 256, point[1] * 289 / 204)
-
-    # Forwards upside down, back again mirrored (from a little short of the end), then forwards upside down once more.
-    order = [(at, upside_down) for at in range(count)]
-    order += [(at, left_to_right) for at in range(count - 5, 0, -1)]
-    order += [(at, upside_down) for at in range(count)]
-
-    drawn = [[], []]
-    for at, place in order[:TICKS]:
-        drawn.append([(value, [place(p) for p in points]) for value, points in shapes.frame(data, frames[at])])
-
-    pictures = []
+    drawn = [[], []] + [flipped(*o) for o in order[:TICKS]]
+    packed = []
     for tick in range(TICKS):
-        parts = []
-        # A shape's value says which of its picture's two bitplanes it is drawn into.
-        for age in (0, 1):
-            for value, points in drawn[max(0, tick - age)]:
-                parts += [(2 * age + bit + 1, points) for bit in (0, 1) if value & (1 << bit)]
-        pictures.append(parts)
-    return pictures
+        quads = lattice.trapezoids(lattice.layered(drawn[max(0, tick)], drawn[max(0, tick - 1)]))
+        packed.append(struct.pack(">H", len(quads)) + b"".join(
+            struct.pack(">B6H", q[0], *(max(0, round(v * 16)) for v in q[1:])) for q in quads))
+    offsets, at = [], 2 + 4 * len(packed)
+    for picture in packed:
+        offsets.append(at)
+        at += len(picture)
+    return struct.pack(f">H{len(offsets)}I", len(offsets), *offsets) + b"".join(packed)

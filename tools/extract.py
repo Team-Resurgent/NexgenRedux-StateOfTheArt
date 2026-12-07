@@ -298,7 +298,7 @@ save("fire.pal", struct.pack(">32H", *brite.last_palette(code)))
 
 # The layered shapes.
 code = tracks(134, 5)
-save("mirror.bin", shapes.pack(mirror.convert(code)))
+save("mirror.bin", mirror.convert())
 save("mirror.pal", struct.pack(">48H", *mirror.palettes(code)))
 
 # The half-brite effect a fourth time.
