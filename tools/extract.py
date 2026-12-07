@@ -349,3 +349,7 @@ planes = b"".join(screen[plane * 0x3020 + 2 + 44 * y:plane * 0x3020 + 46 + 44 * 
                   for plane in range(2) for y in range(280))
 # Kept out of the assets, like the ring pattern: tools/end_hd.py makes end_hd.png from this.
 png(ROOT / "art" / "end.png", 352, 280, pixels(planes, 2, 352, 280), rgb([0x000, 0xFFF, 0xABE, 0xFFF]))
+
+
+import prune  # noqa: E402,F401  last: the slivers out of the shape files just made
+import cells  # noqa: E402,F401  the colour grid placed and cut, from the pruned grid.bin

@@ -24,7 +24,7 @@ const int ENDING_END = FINALE_END + 1716; // the last dancer, quickening and str
 const int DEMO_END = ENDING_END + 500;    // the original stays on its closing picture; here it starts again
 const int MUSIC_AT = 110;         // estimated: the original starts it once its tracks have loaded
 
-uint decodes = 0;   // how many pictures have been decoded: tells when what was made from one is out of date
+
 
 // The intro's pictures, already cut into trapezoids by tools/shapes.py.
 class Pictures
@@ -52,70 +52,43 @@ class Pictures
             frames.insertLast(reader.readU32());
     }
 
-    // A shape cut off by a side of the 4:3 picture can leave a sliver a few pixels wide running along that side, which
-    // shows as a line on a wide screen. A narrow piece that has a wider one beside it is part of that one, and stays.
-    bool hair(const array<uint> &in raw, uint at)
-    {
-        bool left = raw[at + 4] <= 56 && raw[at + 6] <= 56;                 // within 3.5 pixels of the left
-        bool right = raw[at + 3] >= 345 * 16 && raw[at + 5] >= 345 * 16;    // or of the right
-        if (!left && !right)
-            return false;
-        for (uint other = 0; other < raw.length(); other += 7)
-        {
-            // Beside it for at least half its height: a wide shape meeting one end of a long sliver does not count.
-            int shared = int(raw[at + 2] < raw[other + 2] ? raw[at + 2] : raw[other + 2])
-                         - int(raw[at + 1] > raw[other + 1] ? raw[at + 1] : raw[other + 1]);
-            if (other == at || shared * 2 < int(raw[at + 2] - raw[at + 1]))
-                continue;
-            if (left && raw[other + 3] <= raw[at + 4] + 8 && raw[other + 4] > 56)
-                return false;
-            if (right && raw[other + 4] + 8 >= raw[at + 3] && raw[other + 3] < 345 * 16)
-                return false;
-        }
-        return true;
-    }
+    array<float> placed;   // where each of the data's positions across goes, worked out once
 
-    // Four corners and a plane mask (1, 2 or 3) for each trapezoid of a picture.
+    // Four corners and a plane mask (1, 2 or 3) for each trapezoid of a picture. This runs for every picture shown,
+    // and the Xbox is slow at script, so it does as little as it can for each.
     void decode(int index, array<Vec2> &inout corners, array<uint> &inout masks, float overlap = 0.5f)
     {
-        decodes++;
-        corners.resize(0);
-        masks.resize(0);
         if (index < 0 || index >= int(frames.length()))
+        {
+            corners.resize(0);
+            masks.resize(0);
             return;
+        }
+        const float sx = 960.0f / 352 / 16, sy = 720.0f / 290 / 16;
+        if (placed.length() == 0)
+        {
+            placed.resize(8192);
+            for (uint i = 0; i < 8192; i++)
+                placed[i] = wide(160 + i * sx);
+        }
         reader.position = frames[index];
         uint count = reader.readU16();
-        const float sx = 960.0f / 352 / 16, sy = 720.0f / 290 / 16;
-        array<uint> raw(count * 7);   // mask, top, bottom, top left, top right, bottom left, bottom right
-        for (uint i = 0; i < count; i++)
+        // Each piece is grown a little over its neighbours, or the background shows through at the joins.
+        reader.readTrapezoids(corners, masks, count, placed, sy, overlap);
+    }
+
+    // A picture of tools/cells.py, its pieces already where they go on the screen.
+    void pieces(int index, array<Vec2> &inout corners, array<uint> &inout tags)
+    {
+        if (placed.length() == 0)
         {
-            raw[i * 7] = reader.readU8();
-            for (uint k = 1; k < 7; k++)
-                raw[i * 7 + k] = reader.readU16();
+            placed.resize(24576);
+            for (uint i = 0; i < 24576; i++)
+                placed[i] = i / 16.0f - 64;
         }
-        // Sized once for them all: growing a piece at a time is slow on the Xbox.
-        corners.resize(count * 4);
-        masks.resize(count);
-        uint kept = 0;
-        for (uint i = 0; i < count; i++)
-        {
-            uint at = i * 7;
-            if (hair(raw, at))
-                continue;
-            masks[kept] = raw[at];
-            float top = raw[at + 1] * sy;
-            float bottom = raw[at + 2] * sy;
-            float a = wide(160 + raw[at + 3] * sx), b = wide(160 + raw[at + 4] * sx);
-            float c = wide(160 + raw[at + 5] * sx), d = wide(160 + raw[at + 6] * sx);
-            // Each piece is grown a little over its neighbours, or the background shows through at the joins.
-            corners[kept * 4] = Vec2(a - overlap, top - overlap);
-            corners[kept * 4 + 1] = Vec2(b + overlap, top - overlap);
-            corners[kept * 4 + 2] = Vec2(d + overlap, bottom + overlap);
-            corners[kept * 4 + 3] = Vec2(c - overlap, bottom + overlap);
-            kept++;
-        }
-        corners.resize(kept * 4);
-        masks.resize(kept);
+        reader.position = frames[index];
+        uint count = reader.readU16();
+        reader.readTrapezoids(corners, tags, count, placed, 1.0f / 64);
     }
 }
 
@@ -297,13 +270,10 @@ class Main : Screen
     int vblank = 0;
     int shown = -1;
     bool playing = false;
-    uint filledDecode = 0, filledFlip = 0;   // what fill() made its colours from
-    array<uint> filledPalette;
-    array<Color> filledColors;
-    array<uint> quads;
-    int gridBuilt = -1;           // the colour grid's mesh, for the plain look
-    array<Vec2> gridPoints;
-    array<Color> gridTints;
+    // The colour grid for the plain look: the cells behind, and the colour of each tag in grid.pieces.
+    array<Vec2> cellCorners;
+    array<uint> cellColours;
+    array<Color> cellBehind, cellInside, amigaColours;
 
     Main()
     {
@@ -354,7 +324,7 @@ class Main : Screen
         @bluePaths = Packed(Assets::read("asset:blue.paths"));
         bluePaths.bigEndian = true;
         echoes.load("asset:echo.bin");
-        gridded.load("asset:grid.bin");
+        gridded.load(modern ? "asset:grid.bin" : "asset:grid.pieces");
         brites.load("asset:brite.bin");
         Packed shadeColours(Assets::read("asset:brite.pal"));
         shadeColours.bigEndian = true;
@@ -558,7 +528,6 @@ class Main : Screen
             briteShown = -1;
             echoShown = -1;
             gridShown = -1;
-            gridBuilt = -1;
             themed = false;
             time = 0;
             vblank = 0;
@@ -1055,16 +1024,15 @@ class Main : Screen
         int tick = (vblank - ECHO_END) / 2;
         if (tick >= int(gridded.frames.length()))
             tick = gridded.frames.length() - 1;
+        if (!modern)
+        {
+            drawPlainGrid(c, tick);
+            return;
+        }
         if (tick != gridShown)
         {
             gridded.decode(tick, gridCorners, gridMasks);
             gridShown = tick;
-        }
-        // The plain look puts it all in one mesh, made once for each picture.
-        if (!modern && tick == gridBuilt)
-        {
-            drawBuilt(c);
-            return;
         }
         // The colours of each cell behind, then of each cell inside the echo.
         const uint cells = 15 * 17;
@@ -1077,22 +1045,11 @@ class Main : Screen
 
         const float wide = 960.0f / 15, high = 720.0f / 17;
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        if (!modern)
-        {
-            gridPoints.resize(0);
-            gridTints.resize(0);
-        }
         for (int row = 0; row < 17; row++)
             for (int column = -3; column < 18; column++)
             {
                 int from = column < 0 ? -1 - column : column > 14 ? 29 - column : column;
                 float x = 160 + column * wide, y = row * high;
-                if (!modern)
-                {
-                    keep(Vec2(x, y), Vec2(x + wide, y), Vec2(x + wide, y + high), Vec2(x, y + high),
-                         behind[row * 15 + from]);
-                    continue;
-                }
                 array<Vec2> square = { Vec2(x, y), Vec2(x + wide, y), Vec2(x + wide, y + high), Vec2(x, y + high) };
                 array<Color> tints = { meeting(behind, column, row), meeting(behind, column + 1, row),
                                        meeting(behind, column + 1, row + 1), meeting(behind, column, row + 1) };
@@ -1108,11 +1065,6 @@ class Main : Screen
             // The dancer, with or without the echo under it, is black.
             if (gridMasks[i] != 2)
             {
-                if (!modern)
-                {
-                    keep(quad[0], quad[1], quad[2], quad[3], Color(0, 0, 0));
-                    continue;
-                }
                 array<uint> two = { 0, 1, 2, 0, 2, 3 };
                 c.mesh(null, quad, quad, Color(0, 0, 0), two);
                 continue;
@@ -1139,11 +1091,6 @@ class Main : Screen
                     array<Vec2> piece = { Vec2(within(l0, x0, x1), y), Vec2(within(r0, x0, x1), y),
                                           Vec2(within(r1, x0, x1), next), Vec2(within(l1, x0, x1), next) };
                     array<uint> two = { 0, 1, 2, 0, 2, 3 };
-                    if (!modern)
-                    {
-                        keep(piece[0], piece[1], piece[2], piece[3], inside[row * 15 + cell]);
-                        continue;
-                    }
                     array<Color> tints(4);
                     for (uint k = 0; k < 4; k++)
                         tints[k] = between(inside, column, row, piece[k]);
@@ -1152,49 +1099,44 @@ class Main : Screen
                 y = next;
             }
         }
-        if (!modern)
-        {
-            gridBuilt = tick;
-            drawBuilt(c);
-        }
     }
 
-    void keep(const Vec2 &in a, const Vec2 &in b, const Vec2 &in d, const Vec2 &in e, const Color &in colour)
+    void drawPlainGrid(Canvas@ c, int tick)
     {
-        gridPoints.insertLast(a); gridPoints.insertLast(b); gridPoints.insertLast(d); gridPoints.insertLast(e);
-        for (uint i = 0; i < 4; i++)
-            gridTints.insertLast(colour);
-    }
-
-    // What keep() has gathered, up to 4096 points to a mesh.
-    void drawBuilt(Canvas@ c)
-    {
-        for (uint first = 0; first < gridPoints.length(); first += 4000)
+        const uint cells = 15 * 17;
+        if (amigaColours.length() == 0)
         {
-            uint count = gridPoints.length() - first;
-            if (count > 4000)
-                count = 4000;
-            for (uint i = quads.length() / 6; i < count / 4; i++)
-            {
-                quads.insertLast(i * 4); quads.insertLast(i * 4 + 1); quads.insertLast(i * 4 + 2);
-                quads.insertLast(i * 4); quads.insertLast(i * 4 + 2); quads.insertLast(i * 4 + 3);
-            }
-            array<uint> triangles = quads;
-            triangles.resize(count / 4 * 6);
-            if (first == 0 && count == gridPoints.length())
-            {
-                c.mesh(null, gridPoints, gridPoints, White, triangles, gridTints);
-                return;
-            }
-            array<Vec2> points(count);
-            array<Color> colors(count);
-            for (uint i = 0; i < count; i++)
-            {
-                points[i] = gridPoints[first + i];
-                colors[i] = gridTints[first + i];
-            }
-            c.mesh(null, points, points, White, triangles, colors);
+            amigaColours.resize(4096);
+            for (uint i = 0; i < 4096; i++)
+                amigaColours[i] = amiga(i);
+            const float wide = 960.0f / 15, high = 720.0f / 17;
+            for (int row = 0; row < 17; row++)
+                for (int column = -3; column < 18; column++)
+                {
+                    float x = 160 + column * wide, y = row * high;
+                    cellCorners.insertLast(Vec2(x, y));
+                    cellCorners.insertLast(Vec2(x + wide, y));
+                    cellCorners.insertLast(Vec2(x + wide, y + high));
+                    cellCorners.insertLast(Vec2(x, y + high));
+                    cellColours.insertLast(row * 15 + (column < 0 ? -1 - column : column > 14 ? 29 - column : column));
+                }
+            cellBehind.resize(cells);
+            cellInside.resize(cells + 1);
+            cellInside[cells] = Color(0, 0, 0);
         }
+        if (tick != gridShown)
+        {
+            gridded.pieces(tick, gridCorners, gridMasks);
+            gridColours.position = tick * cells * 4;
+            for (uint i = 0; i < cells; i++)
+                cellBehind[i] = amigaColours[gridColours.readU16() & 4095];
+            for (uint i = 0; i < cells; i++)
+                cellInside[i] = amigaColours[gridColours.readU16() & 4095];
+            gridShown = tick;
+        }
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        c.quads(cellCorners, cellColours, cellBehind);
+        c.quads(gridCorners, gridMasks, cellInside);
     }
 
     float within(float x, float low, float high) { return x < low ? low : x > high ? high : x; }
@@ -1202,55 +1144,10 @@ class Main : Screen
     void fill(Canvas@ c, const array<Vec2> &in corners, const array<uint> &in masks, const array<uint> &in palette,
               uint flip)
     {
-        // The pictures change 25 times a second and are drawn more often than that: the colours and triangles are
-        // only made again when the picture or its palette is new.
-        bool fresh = decodes != filledDecode || flip != filledFlip || palette != filledPalette;
-        if (fresh)
-        {
-            filledDecode = decodes;
-            filledFlip = flip;
-            filledPalette = palette;
-            array<Color> shade(palette.length());
-            for (uint i = 0; i < palette.length(); i++)
-                shade[i] = amiga(palette[i] ^ flip);
-            filledColors.resize(masks.length() * 4);
-            for (uint i = 0; i < masks.length(); i++)
-            {
-                Color k = shade[masks[i]];
-                filledColors[i * 4] = k;
-                filledColors[i * 4 + 1] = k;
-                filledColors[i * 4 + 2] = k;
-                filledColors[i * 4 + 3] = k;
-            }
-        }
-        // Up to 4096 points to a mesh.
-        for (uint first = 0; first < masks.length(); first += 1000)
-        {
-            uint count = masks.length() - first;
-            if (count > 1000)
-                count = 1000;
-            // The same for any picture of as many pieces, so only ever added to.
-            for (uint i = quads.length() / 6; i < count; i++)
-            {
-                quads.insertLast(i * 4); quads.insertLast(i * 4 + 1); quads.insertLast(i * 4 + 2);
-                quads.insertLast(i * 4); quads.insertLast(i * 4 + 2); quads.insertLast(i * 4 + 3);
-            }
-            array<uint> triangles = quads;
-            triangles.resize(count * 6);
-            if (masks.length() <= 1000)
-                c.mesh(null, corners, corners, White, triangles, filledColors);
-            else
-            {
-                array<Vec2> points(count * 4);
-                array<Color> colors(count * 4);
-                for (uint i = 0; i < count * 4; i++)
-                {
-                    points[i] = corners[first * 4 + i];
-                    colors[i] = filledColors[first * 4 + i];
-                }
-                c.mesh(null, points, points, White, triangles, colors);
-            }
-        }
+        array<Color> shade(palette.length());
+        for (uint i = 0; i < palette.length(); i++)
+            shade[i] = amiga(palette[i] ^ flip);
+        c.quads(corners, masks, shade);
     }
 
     void drawEnding(Canvas@ c)
