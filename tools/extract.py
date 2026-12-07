@@ -110,23 +110,8 @@ def unpack(data):
 save("music.mod", tracks(5, 7))
 save("intro.bin", shapes.intro(disk[0x3FEBC - 0x3EC00:2 * TRACK], tracks(2, 3), tracks(12, 6)))
 
-# The title cards: four words in 3 planes, then the credits in 1.
-stills, code = tracks(18, 3), tracks(21, 1)
-colours = [0x001, 0xDFE, 0xBDC, 0x9BA, 0x798, 0x254, 0x032, 0x576]
-for number, start in enumerate((0, 0x14C8, 0x1FC8, 0x220C), 1):
-    card = bytearray(pixels(unpack(stills[start:]), 3, 352, 283))
-    if number == 2:
-        # The disk's O and F leave a sliver of background between them: close it wherever it is under 5 pixels.
-        for y in range(283):
-            row, right = y * 352, 207
-            while right > 195 and card[row + right] == 0:
-                right -= 1
-            left = right
-            while left > 195 and card[row + left] != 0:
-                left -= 1
-            if right >= 203 and right - left <= 5:
-                card[row + left + 1:row + right + 1] = bytes(right - left)
-    png(f"card{number}.png", 352, 283, card, rgb(colours))
+# The credits card. The four word cards before it are redrawn for a wide screen by cards_hd.ps1.
+code = tracks(21, 1)
 png("card5.png", 352, 290, pixels(unpack(code[0x996:]), 1, 352, 290), rgb([0x000, 0xDEF]))
 
 # The cards' drum hit: signed 8-bit at the Amiga period 523, cut off where the original stops it.
@@ -155,12 +140,27 @@ for y in range(512):
     for x in range(640):
         distance = int(2 * math.hypot(x - 319.5, y - 255.5))
         rings[distance] = rings.get(distance, 0) + (1 if bits[y][x] else -1)
+
+# Further out than 365 the disk's rings break up and then stop, short of a wide screen's corners, so from there they
+# carry on with the spacing and phase they have just inside it.
+edge = [(math.hypot(x - 319.5, y - 255.5), bits[y][x]) for y in range(0, 512, 2) for x in range(0, 640, 2)]
+edge = [(d, bit) for d, bit in edge if 300 <= d < 365]
+_, period, phase = max((sum(((d / period + phase / 40) % 1 < 0.6) == bit for d, bit in edge), period, phase)
+                       for period in [9.8 + i / 100 for i in range(41)] for phase in range(40))
+
+
+def ring(x, y):
+    d = math.hypot(x - 319.5, y - 255.5)
+    if d >= 365:
+        return int((d / period + phase / 40) % 1 < 0.6)
+    # The disk's outermost columns have flaws.
+    return bits[y][x] if 0 < x < 639 else int(rings.get(int(2 * d), 0) > 0)
+
+
 wide = bytearray(1024 * 512)
 for y in range(512):
     for u in range(768):
-        x = u - 64
-        wide[y * 1024 + u] = (bits[y][x] if 0 <= x < 640
-                              else int(rings.get(int(2 * math.hypot(x - 319.5, y - 255.5)), 0) > 0))
+        wide[y * 1024 + u] = ring(u - 64, y)
 png("pattern.png", 1024, 512, wide, bytes([0, 0, 0, 255, 255, 255]))
 
 # The main soundtrack sits behind its replay code; its last samples load later, from track 60.
@@ -250,11 +250,11 @@ save("grid.colours", colours)
 
 def shade(name, plane):
     """A half-brite background, 352x290 in one plane. Its bottom 7 or 8 rows are blank on the disk, which shows as a
-    bright strip, so they are filled with the rows above them, mirrored."""
+    bright strip, so they are filled with a copy of rows a little higher up, slid half way across to hide it."""
     rows = [plane[y * 44:(y + 1) * 44] for y in range(290)]
     while not any(rows[-1]):
         rows.pop()
-    rows += rows[::-1][:290 - len(rows)]
+    rows += [row[22:] + row[:22] for row in rows[-24:][:290 - len(rows)]]
     png(name, 352, 290, pixels(b"".join(rows), 1, 352, 290), bytes([255, 255, 255, 128, 128, 128]))
 
 

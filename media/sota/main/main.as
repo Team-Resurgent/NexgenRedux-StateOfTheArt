@@ -83,9 +83,9 @@ class Main : Screen
     Pictures pictures;
     Sound@ music = Assets::sound("asset:music.mod");
     Voice voice;
-    array<Texture@> cards = { Assets::texture("asset:card1.png"), Assets::texture("asset:card2.png"),
-                              Assets::texture("asset:card3.png"), Assets::texture("asset:card4.png"),
-                              Assets::texture("asset:card5.png") };
+    array<Texture@> cards = { Assets::texture("asset:card1_hd.png"), Assets::texture("asset:card2_hd.png"),
+                              Assets::texture("asset:card3_hd.png"), Assets::texture("asset:card4_hd.png"),
+                              Assets::texture("asset:card5_hd.png") };
     Sound@ hit = Assets::sound("asset:hit.wav");
     Texture@ picture = Assets::texture("asset:picture_hd.png");
     Pictures dancers;
@@ -407,11 +407,7 @@ class Main : Screen
         float light = card < 4 ? 1 - step / 22.0f : step / 7.0f;
         light = light < 0 ? 0 : light > 1 ? 1 : light;
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        float height = 720;   // the word cards are 7 lines short of the screen: drawn out so no black line is left
-        const array<uint> edges = { 0x001, 0xDFE, 0x001, 0xDFE, 0xDEF };
-        Color edge = amiga(edges[card]);
-        c.rect(0, 0, 1280, height, Color(edge.r * light, edge.g * light, edge.b * light));
-        c.image(cards[card], 160, 0, 960, height, Color(light, light, light));
+        c.image(cards[card], 0, 0, 1280, 720, Color(light, light, light));
         // The last card pales to its own background before the picture.
         if (card == 4 && vblank >= PICTURE_AT - 30)
         {
