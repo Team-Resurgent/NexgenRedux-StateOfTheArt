@@ -1001,17 +1001,13 @@ class Main : Screen
         c.blend = BlendAlpha;
     }
 
-    // A pattern over the middle of the screen, and mirrored at each side of it.
+    // A background pattern over the whole screen.
     void spread(Canvas@ c, Texture@ texture, const Color &in tint)
     {
-        const array<float> at = { 0, 160, 1120, 1280 }, from = { 1.0f / 6, 0, 1, 5.0f / 6 };
+        array<Vec2> points = { Vec2(0, 0), Vec2(1280, 0), Vec2(1280, 720), Vec2(0, 720) };
+        array<Vec2> uvs = { Vec2(0, 0), Vec2(1, 0), Vec2(1, 1), Vec2(0, 1) };
         array<uint> two = { 0, 1, 2, 0, 2, 3 };
-        for (uint i = 0; i < 3; i++)
-        {
-            array<Vec2> points = { Vec2(at[i], 0), Vec2(at[i + 1], 0), Vec2(at[i + 1], 720), Vec2(at[i], 720) };
-            array<Vec2> uvs = { Vec2(from[i], 0), Vec2(from[i + 1], 0), Vec2(from[i + 1], 1), Vec2(from[i], 1) };
-            c.mesh(texture, points, uvs, tint, two);
-        }
+        c.mesh(texture, points, uvs, tint, two);
     }
 
     void drawBrite(Canvas@ c)

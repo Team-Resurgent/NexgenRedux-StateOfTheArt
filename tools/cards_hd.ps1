@@ -103,7 +103,7 @@ $t = New-Shape @(
 Save-Card "card4_hd.png" $light $dark @((Box 13 42 341 250)) @($a, $r, $t)
 
 # The credits: the disk's small lettering, enlarged to be read, its pixels kept square-edged, on a 16:9 background.
-$credits = [System.Drawing.Image]::FromFile("$PSScriptRoot/../media/sota/main/asset/card5.png")
+$credits = [System.Drawing.Image]::FromFile("$PSScriptRoot/../art/card5.png")
 $big = New-Object System.Drawing.Bitmap 3840, 2160
 $g = [System.Drawing.Graphics]::FromImage($big)
 $g.Clear([System.Drawing.Color]::FromArgb(221, 238, 255))

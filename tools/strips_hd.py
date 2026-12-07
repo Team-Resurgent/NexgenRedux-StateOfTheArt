@@ -1,4 +1,4 @@
-"""Makes strips_hd.png, the word strips at three times their size, from strips.png: python tools/strips_hd.py
+"""Makes strips_hd.png, the word strips at three times their size, from art/strips.png: python tools/strips_hd.py
 (needs Pillow; run after tools/extract.py)."""
 from pathlib import Path
 
@@ -7,7 +7,7 @@ from PIL import Image, ImageFilter
 ASSETS = Path(__file__).resolve().parent.parent / "media" / "sota" / "main" / "asset"
 WIDE, HIGH, COUNT = 224, 46, 21
 
-source = Image.open(ASSETS / "strips.png").convert("RGB")
+source = Image.open(ASSETS.parents[3] / "art" / "strips.png").convert("RGB")
 # Three to a row, as the engine takes no picture over 2048 either way: the 21 of one palette, then of the other.
 done = Image.new("RGB", (WIDE * 9, HIGH * 3 * 14))
 # The same words in two palettes, side by side: black ground in one, light in the other.

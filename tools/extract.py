@@ -114,7 +114,7 @@ save("intro.bin", shapes.intro(disk[0x3FEBC - 0x3EC00:2 * TRACK], tracks(2, 3), 
 
 # The credits card. The four word cards before it are redrawn for a wide screen by cards_hd.ps1.
 code = tracks(21, 1)
-png("card5.png", 352, 290, pixels(unpack(code[0x996:]), 1, 352, 290), rgb([0x000, 0xDEF]))
+png(ROOT / "art" / "card5.png", 352, 290, pixels(unpack(code[0x996:]), 1, 352, 290), rgb([0x000, 0xDEF]))
 
 # The cards' drum hit: signed 8-bit at the Amiga period 523, cut off where the original stops it.
 rate = 3546895 // 523
@@ -190,7 +190,7 @@ for at in sources:
     for y in range(46):
         line = picture[y * 224:(y + 1) * 224]
         rows += line + bytes(8 + p for p in line)  # the left half in one palette, the right in the other
-png("strips.png", 448, 46 * 21, rows, rgb(palettes[0]) + rgb(palettes[1]))
+png(ROOT / "art" / "strips.png", 448, 46 * 21, rows, rgb(palettes[0]) + rgb(palettes[1]))
 
 # Which three pictures and which palette on each of the part's 150 vblanks, stepped as the original does.
 table = [(v - 0x68000) // 0xF18 for v in struct.unpack_from(">30I", code, 0x40B5A - 0x40000)]
