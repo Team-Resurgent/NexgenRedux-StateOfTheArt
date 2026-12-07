@@ -126,7 +126,7 @@ class Main : Screen
     Texture@ pattern = Assets::texture("asset:pattern.png");
     Sound@ theme = Assets::sound("asset:main.ogg");
     Packed@ paths;
-    Texture@ strips = Assets::texture("asset:strips.png");
+    Texture@ strips = Assets::texture("asset:strips_hd.png");
     Packed@ steps;
     Packed@ laterSteps;
     Pictures echoes;
@@ -661,9 +661,12 @@ class Main : Screen
             float left = 160 + 64 * sx, top = (68 + 46 * i) * sy;
             array<Vec2> quad = { Vec2(left, top), Vec2(left + 224 * sx, top), Vec2(left + 224 * sx, top + 46 * sy),
                                  Vec2(left, top + 46 * sy) };
-            // Half a texel in, or the other palette's half of the picture bleeds into the edge as a line.
-            float u = palette * 0.5f + 0.5f / 448, v = row[i] / 21.0f;
-            array<Vec2> uvs = { Vec2(u, v), Vec2(u + 0.5f - 1.0f / 448, v), Vec2(u + 0.5f - 1.0f / 448, v + 1 / 21.0f), Vec2(u, v + 1 / 21.0f) };
+            // Three words to a row of the picture, one palette's after the other's. Half a texel in, or the next
+            // word bleeds into the edge as a line.
+            uint n = palette * 21 + row[i];
+            float u = (n % 3) / 3.0f + 0.5f / 2016, v = (n / 3) / 14.0f + 0.5f / 1932;
+            float u1 = u + 1 / 3.0f - 1.0f / 2016, v1 = v + 1 / 14.0f - 1.0f / 1932;
+            array<Vec2> uvs = { Vec2(u, v), Vec2(u1, v), Vec2(u1, v1), Vec2(u, v1) };
             array<uint> triangles = { 0, 1, 2, 0, 2, 3 };
             c.mesh(strips, quad, uvs, White, triangles);
         }
