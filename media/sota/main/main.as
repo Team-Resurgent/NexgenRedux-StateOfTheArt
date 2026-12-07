@@ -26,6 +26,32 @@ const int MUSIC_AT = 110;         // estimated: the original starts it once its 
 
 
 
+// Where each of the data's positions across goes, worked out once, at the start: working one out as a part first needed
+// it held the picture still for a moment on the Xbox.
+array<float> wideAcross(8192), narrowAcross(8192), curveAcross(12288), cellAcross(24576);
+
+void makeTables()
+{
+    Pictures spread;
+    const float sx = 960.0f / 352 / 16;
+    for (uint i = 0; i < 8192; i++)
+    {
+        narrowAcross[i] = 160 + i * sx;
+        wideAcross[i] = spread.wide(160 + i * sx);
+    }
+    for (uint i = 0; i < 12288; i++)
+        curveAcross[i] = spread.wide(160 + (int(i) - 2048) * sx);
+    for (uint i = 0; i < 24576; i++)
+        cellAcross[i] = i / 16.0f - 64;
+}
+
+// A file of numbers a part reads straight from, and the same on its way.
+class Held
+{
+    Packed@ reader;
+    Packed@ coming;
+}
+
 // The intro's pictures, already cut into trapezoids.
 class Pictures
 {
@@ -43,16 +69,26 @@ class Pictures
         return 640 + 640 * u * (0.74f + 0.26f * u * u);
     }
 
-    void load(const string &in name)
+    Packed@ coming;   // its file, on the way
+
+    void open(Packed@ read)
     {
-        @reader = Packed(Assets::read(name));
+        @reader = read;
+        @coming = null;
         reader.bigEndian = true;
         uint count = reader.readU16();
+        frames.resize(count);
         for (uint i = 0; i < count; i++)
-            frames.insertLast(reader.readU32());
+            frames[i] = reader.readU32();
     }
 
-    array<float> placed;   // where each of the data's positions across goes, worked out once
+    void unload()
+    {
+        @reader = null;
+        @coming = null;
+        frames.resize(0);
+    }
+
 
     // Four corners and a plane mask (1, 2 or 3) for each trapezoid of a picture. This runs for every picture shown,
     // and the Xbox is slow at script, so it does as little as it can for each.
@@ -65,30 +101,18 @@ class Pictures
             return;
         }
         const float sx = 960.0f / 352 / 16, sy = 720.0f / 290 / 16;
-        if (placed.length() == 0)
-        {
-            placed.resize(8192);
-            for (uint i = 0; i < 8192; i++)
-                placed[i] = wide(160 + i * sx);
-        }
         reader.position = frames[index];
         uint count = reader.readU16();
         // Each piece is grown a little over its neighbours, or the background shows through at the joins.
-        reader.readTrapezoids(corners, masks, count, placed, sy, overlap);
+        reader.readTrapezoids(corners, masks, count, widened ? wideAcross : narrowAcross, sy, overlap);
     }
 
     // A picture of grid.pieces, its pieces already where they go on the screen.
     void pieces(int index, array<Vec2> &inout corners, array<uint> &inout tags)
     {
-        if (placed.length() == 0)
-        {
-            placed.resize(24576);
-            for (uint i = 0; i < 24576; i++)
-                placed[i] = i / 16.0f - 64;
-        }
         reader.position = frames[index];
         uint count = reader.readU16();
-        reader.readTrapezoids(corners, tags, count, placed, 1.0f / 64);
+        reader.readTrapezoids(corners, tags, count, cellAcross, 1.0f / 64);
     }
 }
 
@@ -101,14 +125,27 @@ class Curves
     array<Vec2> solid, holes;
     array<uint> solidTriangles, holeTriangles;
     float sway = 0;   // across, in design units
+    float grown = 1.04f;   // larger from the foot of the screen, with room to sway
+    array<Vec2> now, next, points;
 
-    void load(const string &in name)
+    Packed@ coming;   // its file, on the way
+
+    void open(Packed@ read)
     {
-        @reader = Packed(Assets::read(name));
+        @reader = read;
+        @coming = null;
         reader.bigEndian = true;
         uint count = reader.readU16();
+        frames.resize(count);
         for (uint i = 0; i < count; i++)
-            frames.insertLast(reader.readU32());
+            frames[i] = reader.readU32();
+    }
+
+    void unload()
+    {
+        @reader = null;
+        @coming = null;
+        frames.resize(0);
     }
 
     // `t` of the way from picture `index` to the next. False if this picture has to be drawn the old way.
@@ -125,24 +162,15 @@ class Curves
         if (count == 255)
             return false;
         const float sx = 960.0f / 352 / 16, sy = 720.0f / 290 / 16;
+        // Larger from the foot of the screen, so that nothing standing on it comes away from it.
+        Vec2 scale(grown, grown), move(640 * (1 - grown) + sway, 720 * (1 - grown));
         for (uint shape = 0; shape < count; shape++)
         {
             bool hole = reader.readU8() != 0;
             uint n = reader.readU16();
-            array<float> raw(n * 4);
-            for (uint i = 0; i < n * 4; i++)
-            {
-                uint v = reader.readU16();
-                raw[i] = v >= 32768 ? float(int(v) - 65536) : float(v);
-            }
-            array<Vec2> points(n);
-            for (uint i = 0; i < n; i++)
-            {
-                float x = raw[i * 2] + (raw[n * 2 + i * 2] - raw[i * 2]) * t;
-                float y = raw[i * 2 + 1] + (raw[n * 2 + i * 2 + 1] - raw[i * 2 + 1]) * t;
-                // Larger from the foot of the screen, so that nothing standing on it comes away from it.
-                points[i] = Vec2(640 + (across.wide(160 + x * sx) - 640) * 1.04f + sway, 720 + (y * sy - 720) * 1.04f);
-            }
+            reader.readPoints(now, n, curveAcross, sy, -2048);
+            reader.readPoints(next, n, curveAcross, sy, -2048);
+            blendPoints(points, now, next, t, scale, move);
             array<uint>@ cut = triangulate(points);
             if (hole)
                 add(holes, holeTriangles, points, cut);
@@ -186,7 +214,7 @@ class Main : Screen
     uint wideBy = small ? 640 : 1920, highBy = small ? 360 : 1080;
     string art = small ? "_sd.png" : "_hd.png";   // pictures: the Xbox has a set at half the size
     Curves danceCurves, blueCurves, finaleCurves;
-    Texture@ figure = Assets::picture(small ? 8 : 1920, small ? 8 : 1080);   // the last dance's dancer, holes and all
+    Texture@ figure = Assets::picture(small ? 640 : 1920, small ? 360 : 1080);   // the last dance's dancer, holes and all
     Effect@ look = Assets::effect("asset:modern.fx");
     Texture@ silhouette = Assets::picture(320, 180);   // small, so it is soft when drawn large
     Sound@ music = Assets::sound("asset:music.mod");
@@ -211,6 +239,7 @@ class Main : Screen
     int echoShown = -1;
     Pictures gridded;
     Packed@ gridColours;
+    Held gridColoursHeld;
     array<Vec2> gridCorners;
     array<uint> gridMasks;
     int gridShown = -1;
@@ -247,6 +276,7 @@ class Main : Screen
     int lastShown = -1;
     Pictures finales;
     Packed@ finaleColours;
+    Held finaleColoursHeld;
     array<Vec2> finaleCorners;
     array<uint> finaleMasks;
     int finaleShown = -1;
@@ -277,66 +307,130 @@ class Main : Screen
 
     Main()
     {
-        pictures.load("asset:intro.bin");
-        dancers.load("asset:dance.bin");
+        makeTables();
+        makeGrid();
         @paths = Packed(Assets::read("asset:paths.bin"));
         paths.bigEndian = true;
         @steps = Packed(Assets::read("asset:strips.bin"));
         @laterSteps = Packed(Assets::read("asset:strips2.bin"));
-        browns.load("asset:brown.bin");
-        if (!small)
-        {
-            danceCurves.load("asset:dance.curves");
-            blueCurves.load("asset:blue.curves");
-            finaleCurves.load("asset:finale.curves");
-        }
         Packed brownPalette(Assets::read("asset:brown.pal"));
         brownPalette.bigEndian = true;
         for (uint i = 0; i < 32; i++)
             brownColours.insertLast(brownPalette.readU16());
-        fires.load("asset:fire.bin");
         fireFlags = Assets::read("asset:fire.flags");
         Packed firePalette(Assets::read("asset:fire.pal"));
         firePalette.bigEndian = true;
         for (uint i = 0; i < 32; i++)
             fireColours.insertLast(firePalette.readU16());
-        mirrors.load("asset:mirror.bin");
         mirrors.widened = false;   // stretched its own way, evenly
         Packed mirrorPalette(Assets::read("asset:mirror.pal"));
         mirrorPalette.bigEndian = true;
         for (uint i = 0; i < 48; i++)
             mirrorColours.insertLast(mirrorPalette.readU16());
-        lasts.load("asset:last.bin");
         lastFlags = Assets::read("asset:last.flags");
         Packed lastPalette(Assets::read("asset:last.pal"));
         lastPalette.bigEndian = true;
         for (uint i = 0; i < 64; i++)
             lastColours.insertLast(lastPalette.readU16());
-        finales.load("asset:finale.bin");
-        @finaleColours = Packed(Assets::read("asset:finale.colours"));
-        finaleColours.bigEndian = true;
-        endings.load("asset:ending.bin");
         @endingSteps = Packed(Assets::read("asset:ending.steps"));
         endingSteps.bigEndian = true;
         @endingPaths = Packed(Assets::read("asset:ending.paths"));
         endingPaths.bigEndian = true;
-        blues.load("asset:blue.bin");
         @bluePaths = Packed(Assets::read("asset:blue.paths"));
         bluePaths.bigEndian = true;
-        echoes.load("asset:echo.bin");
-        gridded.load(modern ? "asset:grid.bin" : "asset:grid.pieces");
-        brites.load("asset:brite.bin");
         Packed shadeColours(Assets::read("asset:brite.pal"));
         shadeColours.bigEndian = true;
         for (uint i = 0; i < 32; i++)
             briteColours.insertLast(shadeColours.readU16());
-        @gridColours = Packed(Assets::read("asset:grid.colours"));
-        gridColours.bigEndian = true;
         echoFlags = Assets::read("asset:echo.flags");
         Packed colours(Assets::read("asset:echo.pal"));
         colours.bigEndian = true;
         for (uint i = 0; i < 32; i++)
             echoColours.insertLast(colours.readU16());
+    }
+
+    // The big files are only held around the parts that show them: all at once they left the Xbox too little memory to
+    // start the tune. Each is asked for some seconds before its part and read in the background.
+    void holdParts()
+    {
+        hold(pictures, "asset:intro.bin", 0, CARDS_END);
+        hold(dancers, "asset:dance.bin", CARDS_END, STRIPS_END);
+        hold(danceCurves, "asset:dance.curves", CARDS_END, STRIPS_END);
+        hold(echoes, "asset:echo.bin", STRIPS_END, ECHO_END);
+        hold(gridded, modern ? "asset:grid.bin" : "asset:grid.pieces", ECHO_END, GRID_END);
+        hold(gridColoursHeld, "asset:grid.colours", ECHO_END, GRID_END);
+        @gridColours = gridColoursHeld.reader;
+        hold(brites, "asset:brite.bin", GRID_END, BRITE_END);
+        hold(blues, "asset:blue.bin", STRIPS2_END, BLUE_END);
+        hold(blueCurves, "asset:blue.curves", STRIPS2_END, BLUE_END);
+        hold(browns, "asset:brown.bin", BLUE_END, BROWN_END);
+        hold(fires, "asset:fire.bin", BROWN_END, FIRE_END);
+        hold(mirrors, "asset:mirror.bin", FIRE_END, MIRROR_END);
+        hold(lasts, "asset:last.bin", MIRROR_END, LAST_END);
+        hold(finales, "asset:finale.bin", LAST_END, FINALE_END);
+        hold(finaleCurves, "asset:finale.curves", LAST_END, FINALE_END);
+        hold(finaleColoursHeld, "asset:finale.colours", LAST_END, FINALE_END);
+        @finaleColours = finaleColoursHeld.reader;
+        hold(endings, "asset:ending.bin", FINALE_END, DEMO_END);
+    }
+
+    // Whether a file needed from `need` until `to` should be asked for or held now.
+    bool soon(int need, int to) { return vblank >= need - 300 && vblank < to; }
+
+    void hold(Pictures@ part, const string &in name, int need, int to)
+    {
+        if (!soon(need, to))
+        {
+            part.unload();
+            return;
+        }
+        if (part.reader !is null)
+            return;
+        if (part.coming is null)
+            @part.coming = Assets::packedLater(name);
+        if (vblank >= need)
+            part.coming.wait();
+        if (part.coming.ready)
+            part.open(part.coming);
+    }
+
+    void hold(Curves@ part, const string &in name, int need, int to)
+    {
+        if (!soon(need, to))
+        {
+            part.unload();
+            return;
+        }
+        if (part.reader !is null)
+            return;
+        if (part.coming is null)
+            @part.coming = Assets::packedLater(name);
+        if (vblank >= need)
+            part.coming.wait();
+        if (part.coming.ready)
+            part.open(part.coming);
+    }
+
+    void hold(Held@ file, const string &in name, int need, int to)
+    {
+        if (!soon(need, to))
+        {
+            @file.reader = null;
+            @file.coming = null;
+            return;
+        }
+        if (file.reader !is null)
+            return;
+        if (file.coming is null)
+            @file.coming = Assets::packedLater(name);
+        if (vblank >= need)
+            file.coming.wait();
+        if (file.coming.ready)
+        {
+            @file.reader = file.coming;
+            file.reader.bigEndian = true;
+            @file.coming = null;
+        }
     }
 
     // A soft halo of a colour round the shapes, to be drawn before them. White is a glow, black a shadow.
@@ -496,7 +590,8 @@ class Main : Screen
     // Nearer than what is behind them, the curved dancers are a little larger and sway against it.
     void stand(Curves@ curves)
     {
-        curves.sway = 14 * sin(time * 0.7f);
+        curves.sway = modern ? 14 * sin(time * 0.7f) : 0;
+        curves.grown = modern ? 1.04f : 1;
     }
 
     void update(float dt)
@@ -536,6 +631,7 @@ class Main : Screen
             playing = false;
         }
 
+        holdParts();
         if (vblank >= ENDING_END && themed)
             voice.stop(0);
         if (vblank >= CARDS_END)
@@ -799,7 +895,7 @@ class Main : Screen
         float at = (time * VBLANK - CARDS_END) / 2;
         int last = danceCurves.frames.length() - 1;
         stand(danceCurves);
-        if (modern && danceCurves.blend(at < last ? int(at) : last, at < last ? at - int(at) : 0, pictures))
+        if (danceCurves.blend(at < last ? int(at) : last, at < last ? at - int(at) : 0, pictures))
         {
             halo(c, danceCurves, Color(0, 0, 0), light);
             if (danceCurves.solidTriangles.length() > 0)
@@ -904,14 +1000,14 @@ class Main : Screen
         array<uint> inside = { palette[1], palette[3], palette[5], palette[7] };
         float at = (time * VBLANK - STRIPS2_END) * 376 / (BLUE_END - STRIPS2_END);
         stand(blueCurves);
-        if (modern && blueCurves.blend(number - 1, number < 376 ? at - int(at) : 0, pictures))
+        if (blueCurves.blend(number - 1, number < 376 ? at - int(at) : 0, pictures))
         {
             halo(c, blueCurves, Color(0, 0, 0));
             if (blueCurves.solidTriangles.length() > 0)
                 four(c, blueCurves.solid, blueCurves.solidTriangles, inside);
             if (blueCurves.holeTriangles.length() > 0)
                 four(c, blueCurves.holes, blueCurves.holeTriangles, behind);
-            if (blueCurves.holeTriangles.length() > 0)
+            if (modern && blueCurves.holeTriangles.length() > 0)
                 shimmerOn(c, blueCurves.holes, blueCurves.holeTriangles, negated, shine);
         }
         else if (triangles.length() > 0)
@@ -1101,29 +1197,31 @@ class Main : Screen
         }
     }
 
+    void makeGrid()
+    {
+        const uint cells = 15 * 17;
+        amigaColours.resize(4096);
+        for (uint i = 0; i < 4096; i++)
+            amigaColours[i] = amiga(i);
+        const float wide = 960.0f / 15, high = 720.0f / 17;
+        for (int row = 0; row < 17; row++)
+            for (int column = -3; column < 18; column++)
+            {
+                float x = 160 + column * wide, y = row * high;
+                cellCorners.insertLast(Vec2(x, y));
+                cellCorners.insertLast(Vec2(x + wide, y));
+                cellCorners.insertLast(Vec2(x + wide, y + high));
+                cellCorners.insertLast(Vec2(x, y + high));
+                cellColours.insertLast(row * 15 + (column < 0 ? -1 - column : column > 14 ? 29 - column : column));
+            }
+        cellBehind.resize(cells);
+        cellInside.resize(cells + 1);
+        cellInside[cells] = Color(0, 0, 0);
+    }
+
     void drawPlainGrid(Canvas@ c, int tick)
     {
         const uint cells = 15 * 17;
-        if (amigaColours.length() == 0)
-        {
-            amigaColours.resize(4096);
-            for (uint i = 0; i < 4096; i++)
-                amigaColours[i] = amiga(i);
-            const float wide = 960.0f / 15, high = 720.0f / 17;
-            for (int row = 0; row < 17; row++)
-                for (int column = -3; column < 18; column++)
-                {
-                    float x = 160 + column * wide, y = row * high;
-                    cellCorners.insertLast(Vec2(x, y));
-                    cellCorners.insertLast(Vec2(x + wide, y));
-                    cellCorners.insertLast(Vec2(x + wide, y + high));
-                    cellCorners.insertLast(Vec2(x, y + high));
-                    cellColours.insertLast(row * 15 + (column < 0 ? -1 - column : column > 14 ? 29 - column : column));
-                }
-            cellBehind.resize(cells);
-            cellInside.resize(cells + 1);
-            cellInside[cells] = Color(0, 0, 0);
-        }
         if (tick != gridShown)
         {
             gridded.pieces(tick, gridCorners, gridMasks);
@@ -1232,7 +1330,7 @@ class Main : Screen
         float at = (time * VBLANK - LAST_END) / 2;
         int last = finaleCurves.frames.length() - 1;
         stand(finaleCurves);
-        bool curved = modern && finaleCurves.blend(at < last ? int(at) : last, at < last ? at - int(at) : 0, pictures);
+        bool curved = finaleCurves.blend(at < last ? int(at) : last, at < last ? at - int(at) : 0, pictures);
         if (curved)
             halo(c, finaleCurves, Color(1, 1, 1), 2.5f);
         else
