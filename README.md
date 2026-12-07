@@ -6,6 +6,6 @@ belong to its authors. Ask them before publishing this repository.
 
 Run `nexgen.exe` (Windows). The script is `media/sota/main/main.as`.
 
-`tools/extract.py` remakes the files in `media/sota/main/asset` from `disk/Stateart.adf`.
+`tools/extract.py` remakes the files in `media/sota/main/asset` from `disk/Stateart.adf`; it needs ffmpeg.
 
 **Flashing images:** like the original, the ending strobes quickly for about 20 seconds.

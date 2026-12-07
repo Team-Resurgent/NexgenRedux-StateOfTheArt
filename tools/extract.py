@@ -1,5 +1,7 @@
 """Makes everything the player reads out of the disk image: python tools/extract.py"""
 import math
+import subprocess
+import tempfile
 import struct
 import wave
 import zlib
@@ -167,7 +169,14 @@ png("pattern.png", 1024, 512, wide, bytes([0, 0, 0, 255, 255, 255]))
 module = disk[24 * TRACK + 0x1226:66 * TRACK]
 size = 1084 + (max(module[952:1080]) + 1) * 1024 + 2 * sum(struct.unpack_from(">H", module, 42 + 30 * i)[0]
                                                            for i in range(31))
-save("main.mod", module[:size])
+# Rendered ahead of time: the engine's own player skips two seconds of this tune partway through, and runs ahead of
+# the pictures from there. Needs ffmpeg built with libopenmpt.
+with tempfile.TemporaryDirectory() as folder:
+    tune = Path(folder) / "main.mod"
+    tune.write_bytes(module[:size])
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(tune), "-c:a", "libvorbis", "-q:a", "6",
+                    str(out / "main.ogg")], check=True)
+print("main.ogg", (out / "main.ogg").stat().st_size)
 
 # The strips: 21 pictures of 224x46 in 3 planes, shown three at a time, swapping every 5th vblank between two palettes.
 code, data = tracks(79, 1), tracks(80, 5)

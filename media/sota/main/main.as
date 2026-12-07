@@ -124,7 +124,7 @@ class Main : Screen
     Texture@ picture = Assets::texture("asset:picture_hd.png");
     Pictures dancers;
     Texture@ pattern = Assets::texture("asset:pattern.png");
-    Sound@ theme = Assets::sound("asset:main.mod");
+    Sound@ theme = Assets::sound("asset:main.ogg");
     Packed@ paths;
     Texture@ strips = Assets::texture("asset:strips.png");
     Packed@ steps;
