@@ -13,6 +13,7 @@ import ending
 import finale
 import grid
 import mirror
+import outlines
 import shapes
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -129,7 +130,9 @@ print("hit.wav", len(sample))
 # The striped part: dancers as windows onto a scrolling pattern.
 part = tracks(72, 7)
 frames = [shapes.placed(part[start:], at) for start in (0x4080, 0x4230) for at in shapes.sequence(part[start:])]
-save("dance.bin", shapes.pack([[(1, points) for _, points in picture] for picture in frames]))
+frames = [[(1, points) for _, points in picture] for picture in frames]
+save("dance.bin", shapes.pack(frames))
+save("dance.curves", outlines.pack(frames))
 save("paths.bin", part[0x80E0:0x8882])
 
 # Its pattern: 640x512, one bitplane, white where set, in a 1024 wide picture.
@@ -290,6 +293,7 @@ for number in range(1, 377):
     shape = shapes.placed(data[base:], frames[at]) if at < len(frames) else []
     pictures.append([(1, points) for _, points in shape])
 save("blue.bin", shapes.pack(pictures))
+save("blue.curves", outlines.pack(pictures))
 save("blue.paths", data[0x2CA0:0x3442])
 
 # The half-brite effect again, over other patterns. The demo loads 352 bytes less than four whole patterns.
@@ -321,7 +325,9 @@ save("last.pal", struct.pack(">64H", *brite.fourth_palettes(code)))
 
 # The long last dance.
 code = tracks(146, 8)
-save("finale.bin", shapes.pack(finale.convert(code)))
+pictures = finale.convert(code)
+save("finale.bin", shapes.pack(pictures))
+save("finale.curves", outlines.pack(pictures))
 save("finale.colours", finale.colours(code))
 
 # The ending, and its paths through the ring pattern.

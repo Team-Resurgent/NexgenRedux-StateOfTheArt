@@ -9,3 +9,5 @@ Run `nexgen.exe` (Windows). The script is `media/sota/main/main.as`.
 `tools/extract.py` remakes the files in `media/sota/main/asset` from `disk/Stateart.adf`; it needs ffmpeg.
 
 **Flashing images:** like the original, the ending strobes quickly for about 20 seconds.
+
+Press M while it plays to switch between the modern look (smoothed edges, a soft glow or shadow round the dancers, curved outlines and blended movement in three of the dances, smooth colour gradients, a shimmer where the yellow rings overlap) and the plain one.

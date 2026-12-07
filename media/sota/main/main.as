@@ -109,6 +109,74 @@ class Pictures
     }
 }
 
+// The curved outlines of tools/outlines.py: each picture's shapes, point for point with the next picture's, blended and
+// cut into triangles. The solid shapes in one list, the holes in them in another, drawn after.
+class Curves
+{
+    Packed@ reader;
+    array<uint> frames;
+    array<Vec2> solid, holes;
+    array<uint> solidTriangles, holeTriangles;
+
+    void load(const string &in name)
+    {
+        @reader = Packed(Assets::read(name));
+        reader.bigEndian = true;
+        uint count = reader.readU16();
+        for (uint i = 0; i < count; i++)
+            frames.insertLast(reader.readU32());
+    }
+
+    // `t` of the way from picture `index` to the next. False if this picture has to be drawn the old way.
+    bool blend(int index, float t, Pictures@ across)
+    {
+        solid.resize(0);
+        holes.resize(0);
+        solidTriangles.resize(0);
+        holeTriangles.resize(0);
+        if (index < 0 || index >= int(frames.length()))
+            return false;
+        reader.position = frames[index];
+        uint count = reader.readU8();
+        if (count == 255)
+            return false;
+        const float sx = 960.0f / 352 / 16, sy = 720.0f / 290 / 16;
+        for (uint shape = 0; shape < count; shape++)
+        {
+            bool hole = reader.readU8() != 0;
+            uint n = reader.readU16();
+            array<float> raw(n * 4);
+            for (uint i = 0; i < n * 4; i++)
+            {
+                uint v = reader.readU16();
+                raw[i] = v >= 32768 ? float(int(v) - 65536) : float(v);
+            }
+            array<Vec2> points(n);
+            for (uint i = 0; i < n; i++)
+            {
+                float x = raw[i * 2] + (raw[n * 2 + i * 2] - raw[i * 2]) * t;
+                float y = raw[i * 2 + 1] + (raw[n * 2 + i * 2 + 1] - raw[i * 2 + 1]) * t;
+                points[i] = Vec2(across.wide(160 + x * sx), y * sy);
+            }
+            array<uint>@ cut = triangulate(points);
+            if (hole)
+                add(holes, holeTriangles, points, cut);
+            else
+                add(solid, solidTriangles, points, cut);
+        }
+        return true;
+    }
+
+    void add(array<Vec2> &inout to, array<uint> &inout triangles, const array<Vec2> &in points, const array<uint>@ cut)
+    {
+        uint from = to.length();
+        for (uint i = 0; i < points.length(); i++)
+            to.insertLast(points[i]);
+        for (uint i = 0; i < cut.length(); i++)
+            triangles.insertLast(from + cut[i]);
+    }
+}
+
 // An Amiga colour, 0x0RGB.
 Color amiga(uint rgb)
 {
@@ -126,6 +194,12 @@ Color fade(uint from, uint to, int vblank, int start, int length)
 class Main : Screen
 {
     Pictures pictures;
+    // The modern look, M to switch: the dancers' edges smoothed, and a soft glow or shadow round them.
+    bool modern = true;
+    Curves danceCurves, blueCurves, finaleCurves;
+    Texture@ figure = Assets::picture(1920, 1080);     // the last dance's dancer, holes and all
+    Effect@ smoothing = Assets::effect("asset:smooth.fx");
+    Texture@ silhouette = Assets::picture(320, 180);   // small, so it is soft when drawn large
     Sound@ music = Assets::sound("asset:music.mod");
     Voice voice;
     array<Texture@> cards = { Assets::texture("asset:card1_hd.png"), Assets::texture("asset:card2_hd.png"),
@@ -216,6 +290,9 @@ class Main : Screen
         @steps = Packed(Assets::read("asset:strips.bin"));
         @laterSteps = Packed(Assets::read("asset:strips2.bin"));
         browns.load("asset:brown.bin");
+        danceCurves.load("asset:dance.curves");
+        blueCurves.load("asset:blue.curves");
+        finaleCurves.load("asset:finale.curves");
         Packed brownPalette(Assets::read("asset:brown.pal"));
         brownPalette.bigEndian = true;
         for (uint i = 0; i < 32; i++)
@@ -263,6 +340,132 @@ class Main : Screen
         colours.bigEndian = true;
         for (uint i = 0; i < 32; i++)
             echoColours.insertLast(colours.readU16());
+    }
+
+    void onKey(const string &in key, bool down)
+    {
+        if (down && key == "M")
+            modern = !modern;
+    }
+
+    // A soft halo of a colour round the shapes, to be drawn before them. White is a glow, black a shadow.
+    void halo(Canvas@ c, const array<Vec2> &in points, const Color &in colour, float strength = 1)
+    {
+        if (!modern || points.length() < 4 || !c.beginPicture(silhouette, Color(1, 1, 1, 0)))
+            return;
+        c.design(1280, 720);
+        for (uint i = 0; i + 3 < points.length(); i += 4)
+        {
+            array<Vec2> quad = { points[i], points[i + 1], points[i + 2], points[i + 3] };
+            array<uint> two = { 0, 1, 2, 0, 2, 3 };
+            c.mesh(null, quad, quad, White, two);
+        }
+        c.endPicture();
+        spreadHalo(c, colour, strength);
+    }
+
+    // The same round curved outlines, so that it moves with them.
+    void halo(Canvas@ c, Curves@ curves, const Color &in colour, float strength = 1)
+    {
+        if (!modern || curves.solidTriangles.length() == 0 || !c.beginPicture(silhouette, Color(1, 1, 1, 0)))
+            return;
+        c.design(1280, 720);
+        c.mesh(null, curves.solid, curves.solid, White, curves.solidTriangles);
+        c.blend = BlendNone;
+        if (curves.holeTriangles.length() > 0)
+            c.mesh(null, curves.holes, curves.holes, Color(1, 1, 1, 0), curves.holeTriangles);
+        c.blend = BlendAlpha;
+        c.endPicture();
+        spreadHalo(c, colour, strength);
+    }
+
+    void spreadHalo(Canvas@ c, const Color &in colour, float strength)
+    {
+        c.design(1280, 720);
+        // Drawn many times, a little off each way: thickest close in.
+        for (uint ring = 1; ring <= 3; ring++)
+            for (uint turn = 0; turn < 8; turn++)
+            {
+                float angle = turn * 0.785398f + ring * 0.39f;
+                c.image(silhouette, cos(angle) * ring * 6, sin(angle) * ring * 6, 1280, 720,
+                        Color(colour.r, colour.g, colour.b, 0.07f * strength));
+            }
+    }
+
+    // The last dance's lines of colour, each running into the next, but for the sharp edges between its bands.
+    void graded(Canvas@ c, const array<uint> &in lines)
+    {
+        array<Vec2> points(lines.length() * 4);
+        array<Color> colors(lines.length() * 4);
+        array<uint> triangles(lines.length() * 6);
+        for (uint y = 0; y < lines.length(); y++)
+        {
+            uint a = lines[y], b = y + 1 < lines.length() ? lines[y + 1] : a;
+            for (uint s = 0; s < 12; s += 4)
+                if (abs(int((a >> s) & 15) - int((b >> s) & 15)) > 3)
+                    b = a;
+            float top = y * 720.0f / 290, bottom = (y + 1) * 720.0f / 290;
+            points[y * 4] = Vec2(0, top);
+            points[y * 4 + 1] = Vec2(1280, top);
+            points[y * 4 + 2] = Vec2(1280, bottom);
+            points[y * 4 + 3] = Vec2(0, bottom);
+            colors[y * 4] = colors[y * 4 + 1] = amiga(a);
+            colors[y * 4 + 2] = colors[y * 4 + 3] = amiga(b);
+            array<uint> two = { 0, 1, 2, 0, 2, 3 };
+            for (uint k = 0; k < 6; k++)
+                triangles[y * 6 + k] = y * 4 + two[k];
+        }
+        c.mesh(null, points, points, White, triangles, colors);
+    }
+
+    // The colour grid's cells run into one another: the colour where cells meet is the mean of those that do.
+    Color meeting(const array<Color> &in cells, int column, int row)
+    {
+        float r = 0, g = 0, b = 0;
+        for (int j = row - 1; j <= row; j++)
+            for (int i = column - 1; i <= column; i++)
+            {
+                int from = i < 0 ? -1 - i : i > 14 ? 29 - i : i;
+                from = from < 0 ? 0 : from > 14 ? 14 : from;
+                Color k = cells[(j < 0 ? 0 : j > 16 ? 16 : j) * 15 + from];
+                r += k.r;
+                g += k.g;
+                b += k.b;
+            }
+        return Color(r / 4, g / 4, b / 4);
+    }
+
+    // The colour at a point of a cell, blended from its corners'.
+    Color between(const array<Color> &in cells, int column, int row, const Vec2 &in point)
+    {
+        float u = within((point.x - 160) / (960.0f / 15) - column, 0, 1), v = within(point.y / (720.0f / 17) - row, 0, 1);
+        Color a = meeting(cells, column, row), b = meeting(cells, column + 1, row);
+        Color d = meeting(cells, column, row + 1), e = meeting(cells, column + 1, row + 1);
+        return Color((a.r * (1 - u) + b.r * u) * (1 - v) + (d.r * (1 - u) + e.r * u) * v,
+                     (a.g * (1 - u) + b.g * u) * (1 - v) + (d.g * (1 - u) + e.g * u) * v,
+                     (a.b * (1 - u) + b.b * u) * (1 - v) + (d.b * (1 - u) + e.b * u) * v);
+    }
+
+    // The shapes that can be seen: some are painted in the background's own colour, and a halo would give them away.
+    array<Vec2>@ seen(const array<Vec2> &in points, const array<uint> &in which, const array<uint> &in palette)
+    {
+        array<Vec2> kept;
+        for (uint i = 0; i < which.length(); i++)
+            if (palette[which[i]] != palette[0])
+                for (uint j = 0; j < 4; j++)
+                    kept.insertLast(points[i * 4 + j]);
+        return kept;
+    }
+
+    // Draws the part on show, then smooths its edges if it has dancers.
+    void draw(Canvas@ c)
+    {
+        drawPart(c);
+        // Not over the cards, the words, the cube or the pictures: lettering stays as sharp as it is.
+        bool words = (vblank >= DANCE_END && vblank < STRIPS_END) || (vblank >= BRITE_END && vblank < STRIPS2_END);
+        bool dancing = vblank < END || (vblank >= CARDS_END && vblank < ENDING_END && !words);
+        if (modern && dancing && !(vblank >= FIRE_END && vblank < MIRROR_END))
+            c.effect(smoothing);
     }
 
     void update(float dt)
@@ -350,7 +553,7 @@ class Main : Screen
         pictures.decode(tick - 1, corners, masks);
     }
 
-    void draw(Canvas@ c)
+    void drawPart(Canvas@ c)
     {
         c.design(1280, 720);
         if (vblank >= ENDING_END)
@@ -442,6 +645,15 @@ class Main : Screen
         Color three = vblank < 116 ? one : vblank < 389 ? fade(0x214, 0x103, vblank, 116, 6)
                                                         : fade(0x103, 0x214, vblank, 389, 10);
         array<Color> colors = { background, one, two, three };
+        array<Vec2> visible;
+        for (uint i = 0; i < masks.length(); i++)
+        {
+            Color k = colors[masks[i]];
+            if (k.r != background.r || k.g != background.g || k.b != background.b)
+                for (uint j = 0; j < 4; j++)
+                    visible.insertLast(corners[i * 4 + j]);
+        }
+        halo(c, visible, one);
         for (uint i = 0; i < masks.length(); i++)
         {
             array<Vec2> quad = { corners[i * 4], corners[i * 4 + 1], corners[i * 4 + 2], corners[i * 4 + 3] };
@@ -552,8 +764,21 @@ class Main : Screen
             triangles.insertLast(at); triangles.insertLast(at + 1); triangles.insertLast(at + 2);
             triangles.insertLast(at); triangles.insertLast(at + 2); triangles.insertLast(at + 3);
         }
-        if (triangles.length() > 0)
+        float at = (time * VBLANK - CARDS_END) / 2;
+        int last = danceCurves.frames.length() - 1;
+        if (modern && danceCurves.blend(at < last ? int(at) : last, at < last ? at - int(at) : 0, pictures))
+        {
+            halo(c, danceCurves, Color(0, 0, 0), light);
+            if (danceCurves.solidTriangles.length() > 0)
+                mix(c, danceCurves.solid, danceCurves.solidTriangles, x, ya, yb, 0xD00, 0xD70, 0xBB0, light);
+            if (danceCurves.holeTriangles.length() > 0)
+                mix(c, danceCurves.holes, danceCurves.holeTriangles, x, ya, yb, 0x170, 0x707, 0x711, light);
+        }
+        else if (triangles.length() > 0)
+        {
+            halo(c, corners, Color(0, 0, 0), light);
             mix(c, corners, triangles, x, ya, yb, 0xD00, 0xD70, 0xBB0, light);
+        }
     }
 
     // The pattern copies as three masks that never overlap: only the first set, only the second, and both.
@@ -631,6 +856,9 @@ class Main : Screen
         array<uint> two = { 0, 1, 2, 0, 2, 3 };
         array<uint> behind = { palette[0], palette[2], palette[4], palette[6] };
         four(c, stage, two, behind);
+        float shine = (16 - faded) / 16.0f;
+        if (modern)
+            shimmer(c, negated, shine);
 
         array<uint> triangles;
         for (uint i = 0; i < masks.length() && i < 1024; i++)
@@ -640,8 +868,59 @@ class Main : Screen
             triangles.insertLast(at); triangles.insertLast(at + 2); triangles.insertLast(at + 3);
         }
         array<uint> inside = { palette[1], palette[3], palette[5], palette[7] };
-        if (triangles.length() > 0)
+        float at = (time * VBLANK - STRIPS2_END) * 376 / (BLUE_END - STRIPS2_END);
+        if (modern && blueCurves.blend(number - 1, number < 376 ? at - int(at) : 0, pictures))
+        {
+            halo(c, blueCurves, Color(0, 0, 0));
+            if (blueCurves.solidTriangles.length() > 0)
+                four(c, blueCurves.solid, blueCurves.solidTriangles, inside);
+            if (blueCurves.holeTriangles.length() > 0)
+                four(c, blueCurves.holes, blueCurves.holeTriangles, behind);
+            if (blueCurves.holeTriangles.length() > 0)
+                shimmerOn(c, blueCurves.holes, blueCurves.holeTriangles, negated, shine);
+        }
+        else if (triangles.length() > 0)
+        {
+            halo(c, corners, Color(0, 0, 0));
             four(c, corners, triangles, inside);
+        }
+    }
+
+    // Where the two copies of the rings overlap, waves of another colour run out from the middle: orange through
+    // the yellow, and cyan through the blue when the colours are negated.
+    void shimmer(Canvas@ c, bool negated, float strength)
+    {
+        const int across = 32, down = 18;
+        array<Vec2> points;
+        array<uint> triangles;
+        for (int y = 0; y <= down; y++)
+            for (int x = 0; x <= across; x++)
+                points.insertLast(Vec2(x * 1280.0f / across, y * 720.0f / down));
+        for (int y = 0; y < down; y++)
+            for (int x = 0; x < across; x++)
+            {
+                uint at = y * (across + 1) + x, below = at + across + 1;
+                triangles.insertLast(at); triangles.insertLast(at + 1); triangles.insertLast(below + 1);
+                triangles.insertLast(at); triangles.insertLast(below + 1); triangles.insertLast(below);
+            }
+        shimmerOn(c, points, triangles, negated, strength);
+    }
+
+    void shimmerOn(Canvas@ c, const array<Vec2> &in points, const array<uint> &in triangles, bool negated,
+                   float strength)
+    {
+        array<Vec2> whole(points.length());
+        array<Color> waves(points.length());
+        for (uint i = 0; i < points.length(); i++)
+        {
+            float dx = points[i].x - 640, dy = points[i].y - 360;
+            float wave = 0.5f + 0.5f * sin(sqrt(dx * dx + dy * dy) * 0.018f - time * 6);
+            whole[i] = Vec2(points[i].x / 1280, points[i].y / 720);
+            waves[i] = Color(0, 0.65f * wave * strength, 0);
+        }
+        c.blend = negated ? BlendAdd : BlendSubtract;
+        c.mesh(blueMasks[2], points, whole, White, triangles, waves);
+        c.blend = BlendAlpha;
     }
 
     // The original draws 376 pictures, at a rate its own speed sets; spread evenly over the part here.
@@ -700,6 +979,7 @@ class Main : Screen
 
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
         c.rect(0, 0, 1280, 720, amiga(inverted ? echoColours[0] ^ 0xFFF : echoColours[0]));
+        halo(c, seen(echoCorners, echoMasks, echoColours), Color(0, 0, 0), 0.35f);   // faint, or the echoes stand out
         fill(c, echoCorners, echoMasks, echoColours, inverted ? 0xFFF : 0);
     }
 
@@ -728,9 +1008,20 @@ class Main : Screen
             for (int column = -3; column < 18; column++)
             {
                 int from = column < 0 ? -1 - column : column > 14 ? 29 - column : column;
-                c.rect(160 + column * wide, row * high, wide, high, behind[row * 15 + from]);
+                float x = 160 + column * wide, y = row * high;
+                if (!modern)
+                {
+                    c.rect(x, y, wide, high, behind[row * 15 + from]);
+                    continue;
+                }
+                array<Vec2> square = { Vec2(x, y), Vec2(x + wide, y), Vec2(x + wide, y + high), Vec2(x, y + high) };
+                array<Color> tints = { meeting(behind, column, row), meeting(behind, column + 1, row),
+                                       meeting(behind, column + 1, row + 1), meeting(behind, column, row + 1) };
+                array<uint> halves = { 0, 1, 2, 0, 2, 3 };
+                c.mesh(null, square, square, White, halves, tints);
             }
 
+        halo(c, gridCorners, Color(0, 0, 0), 0.35f);
         for (uint i = 0; i < gridMasks.length(); i++)
         {
             array<Vec2> quad = { gridCorners[i * 4], gridCorners[i * 4 + 1], gridCorners[i * 4 + 2],
@@ -764,7 +1055,15 @@ class Main : Screen
                     array<Vec2> piece = { Vec2(within(l0, x0, x1), y), Vec2(within(r0, x0, x1), y),
                                           Vec2(within(r1, x0, x1), next), Vec2(within(l1, x0, x1), next) };
                     array<uint> two = { 0, 1, 2, 0, 2, 3 };
-                    c.mesh(null, piece, piece, inside[row * 15 + cell], two);
+                    if (!modern)
+                    {
+                        c.mesh(null, piece, piece, inside[row * 15 + cell], two);
+                        continue;
+                    }
+                    array<Color> tints(4);
+                    for (uint k = 0; k < 4; k++)
+                        tints[k] = between(inside, column, row, piece[k]);
+                    c.mesh(null, piece, piece, White, two, tints);
                 }
                 y = next;
             }
@@ -845,6 +1144,7 @@ class Main : Screen
             triangles.insertLast(at); triangles.insertLast(at + 2); triangles.insertLast(at + 3);
         }
         array<uint> inside = { palette[1], palette[3], palette[5], palette[7] };
+        halo(c, endingCorners, Color(0, 0, 0));
         if (triangles.length() > 0)
             four(c, endingCorners, triangles, inside);
     }
@@ -874,9 +1174,37 @@ class Main : Screen
         }
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
         finaleColours.position = tick * 290 * 2;
+        array<uint> lines(290);
         for (uint y = 0; y < 290; y++)
-            c.rect(0, y * 720.0f / 290, 1280, 720.0f / 290, amiga(finaleColours.readU16()));
+            lines[y] = finaleColours.readU16();
+        if (modern)
+            graded(c, lines);
+        else
+            for (uint y = 0; y < 290; y++)
+                c.rect(0, y * 720.0f / 290, 1280, 720.0f / 290, amiga(lines[y]));
 
+        float at = (time * VBLANK - LAST_END) / 2;
+        int last = finaleCurves.frames.length() - 1;
+        bool curved = modern && finaleCurves.blend(at < last ? int(at) : last, at < last ? at - int(at) : 0, pictures);
+        if (curved)
+            halo(c, finaleCurves, Color(1, 1, 1), 2.5f);
+        else
+            halo(c, finaleCorners, Color(1, 1, 1), 2.5f);
+        if (curved && c.beginPicture(figure, Color(0, 0, 0, 0)))
+        {
+            c.design(1280, 720);
+            if (finaleCurves.solidTriangles.length() > 0)
+                c.mesh(null, finaleCurves.solid, finaleCurves.solid, Color(0, 0, 0), finaleCurves.solidTriangles);
+            c.blend = BlendNone;
+            if (finaleCurves.holeTriangles.length() > 0)
+                c.mesh(null, finaleCurves.holes, finaleCurves.holes, Color(0, 0, 0, 0), finaleCurves.holeTriangles);
+            c.blend = BlendAlpha;
+            c.endPicture();
+            c.design(1280, 720);
+            c.image(figure, 0, 0, 1280, 720);
+            c.image(figure, 960.0f / 352, -720.0f / 290, 1280, 720);
+            return;
+        }
         // The other bitplanes show the same drawing a pixel right, a line up and both: all black.
         array<uint> black = { 0, 0 };
         array<Vec2> offset(finaleCorners.length());
@@ -1008,6 +1336,7 @@ class Main : Screen
     {
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
         c.rect(0, 0, 1280, 720, amiga(palette[0]));
+        halo(c, seen(points, which, palette), Color(0, 0, 0), 0.35f);
         fill(c, points, which, palette, 0);
         c.blend = BlendMultiply;
         spread(c, shade, White);
