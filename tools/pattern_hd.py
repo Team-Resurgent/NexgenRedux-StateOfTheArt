@@ -1,4 +1,4 @@
-"""Makes pattern_hd.png, the ring pattern at twice its size with smooth circles, from art/pattern.png:
+"""Makes pattern_hd.png, the ring pattern with smooth circles, as finely as a picture 2048 a side holds, from art/pattern.png:
 python tools/pattern_hd.py (needs numpy and Pillow; run after tools/extract.py)."""
 from pathlib import Path
 
@@ -18,14 +18,14 @@ count = np.bincount(at)
 known = np.nonzero(count)[0]
 profile = np.bincount(at, bits.ravel())[known] / count[known]
 
-# Drawn four times as fine as the result's pixels are, then averaged down for the smooth edges.
-fine = 8
-y, x = np.mgrid[0:512 * fine, 0:USED * fine].astype(np.float32)
-distance = np.hypot((x + 0.5) / fine - 0.5 - CENTRE_X, (y + 0.5) / fine - 0.5 - CENTRE_Y)
-rings = np.interp(distance, (known + 0.5) * STEP, profile) > 0.5
-cover = rings.reshape(1024, fine // 2, USED * 2, fine // 2).mean((1, 3))
+# 2048 a side for the 768 by 512 used: each pixel drawn as 4 by 4 and averaged for the smooth edges, a band at a time.
+SIZE, FINE = 2048, 4
+fx = (np.arange(SIZE * FINE, dtype=np.float32) + 0.5) * USED / (SIZE * FINE) - 0.5 - CENTRE_X
+done = np.zeros((SIZE, SIZE), np.uint8)
+for top in range(0, SIZE, 128):
+    fy = (np.arange(top * FINE, (top + 128) * FINE, dtype=np.float32) + 0.5) * 512 / (SIZE * FINE) - 0.5 - CENTRE_Y
+    rings = np.interp(np.hypot(fx[None, :], fy[:, None]), (known + 0.5) * STEP, profile) > 0.5
+    done[top:top + 128] = np.round(rings.reshape(128, FINE, SIZE, FINE).mean((1, 3)) * 255)
 
-done = np.zeros((1024, 2048), np.uint8)
-done[:, :USED * 2] = np.round(cover * 255)
 Image.fromarray(done).convert("RGB").save(ASSETS / "pattern_hd.png", optimize=True)
 print("pattern_hd.png", done.shape[::-1])

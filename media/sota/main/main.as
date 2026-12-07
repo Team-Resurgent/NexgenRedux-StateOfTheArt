@@ -24,6 +24,8 @@ const int ENDING_END = FINALE_END + 1716; // the last dancer, quickening and str
 const int DEMO_END = ENDING_END + 500;    // the original stays on its closing picture; here it starts again
 const int MUSIC_AT = 110;         // estimated: the original starts it once its tracks have loaded
 
+uint decodes = 0;   // how many pictures have been decoded: tells when what was made from one is out of date
+
 // The intro's pictures, already cut into trapezoids by tools/shapes.py.
 class Pictures
 {
@@ -76,6 +78,7 @@ class Pictures
     // Four corners and a plane mask (1, 2 or 3) for each trapezoid of a picture.
     void decode(int index, array<Vec2> &inout corners, array<uint> &inout masks, float overlap = 0.5f)
     {
+        decodes++;
         corners.resize(0);
         masks.resize(0);
         if (index < 0 || index >= int(frames.length()))
@@ -90,22 +93,29 @@ class Pictures
             for (uint k = 1; k < 7; k++)
                 raw[i * 7 + k] = reader.readU16();
         }
+        // Sized once for them all: growing a piece at a time is slow on the Xbox.
+        corners.resize(count * 4);
+        masks.resize(count);
+        uint kept = 0;
         for (uint i = 0; i < count; i++)
         {
             uint at = i * 7;
             if (hair(raw, at))
                 continue;
-            masks.insertLast(raw[at]);
+            masks[kept] = raw[at];
             float top = raw[at + 1] * sy;
             float bottom = raw[at + 2] * sy;
             float a = wide(160 + raw[at + 3] * sx), b = wide(160 + raw[at + 4] * sx);
             float c = wide(160 + raw[at + 5] * sx), d = wide(160 + raw[at + 6] * sx);
             // Each piece is grown a little over its neighbours, or the background shows through at the joins.
-            corners.insertLast(Vec2(a - overlap, top - overlap));
-            corners.insertLast(Vec2(b + overlap, top - overlap));
-            corners.insertLast(Vec2(d + overlap, bottom + overlap));
-            corners.insertLast(Vec2(c - overlap, bottom + overlap));
+            corners[kept * 4] = Vec2(a - overlap, top - overlap);
+            corners[kept * 4 + 1] = Vec2(b + overlap, top - overlap);
+            corners[kept * 4 + 2] = Vec2(d + overlap, bottom + overlap);
+            corners[kept * 4 + 3] = Vec2(c - overlap, bottom + overlap);
+            kept++;
         }
+        corners.resize(kept * 4);
+        masks.resize(kept);
     }
 }
 
@@ -117,6 +127,7 @@ class Curves
     array<uint> frames;
     array<Vec2> solid, holes;
     array<uint> solidTriangles, holeTriangles;
+    float sway = 0;   // across, in design units
 
     void load(const string &in name)
     {
@@ -156,7 +167,8 @@ class Curves
             {
                 float x = raw[i * 2] + (raw[n * 2 + i * 2] - raw[i * 2]) * t;
                 float y = raw[i * 2 + 1] + (raw[n * 2 + i * 2 + 1] - raw[i * 2 + 1]) * t;
-                points[i] = Vec2(across.wide(160 + x * sx), y * sy);
+                // Larger from the foot of the screen, so that nothing standing on it comes away from it.
+                points[i] = Vec2(640 + (across.wide(160 + x * sx) - 640) * 1.04f + sway, 720 + (y * sy - 720) * 1.04f);
             }
             array<uint>@ cut = triangulate(points);
             if (hole)
@@ -195,23 +207,27 @@ class Main : Screen
 {
     Pictures pictures;
     // The modern look, M to switch: the dancers' edges smoothed, and a soft glow or shadow round them.
-    bool modern = true;
+    // The original Xbox has 64 MB for everything: it gets the plain look, and smaller pictures to work in.
+    bool small = App::gpu == "d3d8";
+    bool modern = !small;
+    uint wideBy = small ? 640 : 1920, highBy = small ? 360 : 1080;
+    string art = small ? "_sd.png" : "_hd.png";   // pictures: the Xbox has a set at half the size
     Curves danceCurves, blueCurves, finaleCurves;
-    Texture@ figure = Assets::picture(1920, 1080);     // the last dance's dancer, holes and all
-    Effect@ smoothing = Assets::effect("asset:smooth.fx");
+    Texture@ figure = Assets::picture(small ? 8 : 1920, small ? 8 : 1080);   // the last dance's dancer, holes and all
+    Effect@ look = Assets::effect("asset:modern.fx");
     Texture@ silhouette = Assets::picture(320, 180);   // small, so it is soft when drawn large
     Sound@ music = Assets::sound("asset:music.mod");
     Voice voice;
-    array<Texture@> cards = { Assets::texture("asset:card1_hd.png"), Assets::texture("asset:card2_hd.png"),
-                              Assets::texture("asset:card3_hd.png"), Assets::texture("asset:card4_hd.png"),
-                              Assets::texture("asset:card5_hd.png") };
+    array<Texture@> cards = { Assets::texture("asset:card1" + art), Assets::texture("asset:card2" + art),
+                              Assets::texture("asset:card3" + art), Assets::texture("asset:card4" + art),
+                              Assets::texture("asset:card5" + art) };
     Sound@ hit = Assets::sound("asset:hit.wav");
-    Texture@ picture = Assets::texture("asset:picture_hd.png");
+    Texture@ picture = Assets::texture("asset:picture" + art);
     Pictures dancers;
-    Texture@ pattern = Assets::texture("asset:pattern_hd.png");
+    Texture@ pattern = Assets::texture("asset:pattern" + art);
     Sound@ theme = Assets::sound("asset:main.ogg");
     Packed@ paths;
-    Texture@ strips = Assets::texture("asset:strips_hd.png");
+    Texture@ strips = Assets::texture("asset:strips" + art);
     Packed@ steps;
     Packed@ laterSteps;
     Pictures echoes;
@@ -227,15 +243,15 @@ class Main : Screen
     int gridShown = -1;
     Pictures brites;
     array<uint> briteColours;
-    array<Texture@> shades = { Assets::texture("asset:brite0_hd.png"), Assets::texture("asset:brite1_hd.png"),
-                               Assets::texture("asset:brite2_hd.png"), Assets::texture("asset:brite3_hd.png") };
+    array<Texture@> shades = { Assets::texture("asset:brite0" + art), Assets::texture("asset:brite1" + art),
+                               Assets::texture("asset:brite2" + art), Assets::texture("asset:brite3" + art) };
     array<Vec2> briteCorners;
     array<uint> briteMasks;
     int briteShown = -1;
     Pictures browns;
     array<uint> brownColours;
-    array<Texture@> brownShades = { Assets::texture("asset:brown0_hd.png"), Assets::texture("asset:brown1_hd.png"),
-                                    Assets::texture("asset:brown2_hd.png"), Assets::texture("asset:brown3_hd.png") };
+    array<Texture@> brownShades = { Assets::texture("asset:brown0" + art), Assets::texture("asset:brown1" + art),
+                                    Assets::texture("asset:brown2" + art), Assets::texture("asset:brown3" + art) };
     array<Vec2> brownCorners;
     array<uint> brownMasks;
     int brownShown = -1;
@@ -264,14 +280,15 @@ class Main : Screen
     Pictures endings;
     Packed@ endingSteps;
     Packed@ endingPaths;
-    Texture@ closing = Assets::texture("asset:end_hd.png");
+    Texture@ closing = Assets::texture("asset:end" + art);
     array<Vec2> endingCorners;
     array<uint> endingMasks;
     int endingShown = -1;
     Pictures blues;
     Packed@ bluePaths;
-    array<Texture@> blueMasks = { Assets::picture(1280, 720), Assets::picture(1280, 720), Assets::picture(1280, 720) };
-    Texture@ both = Assets::picture(1280, 720);   // where the two copies of the pattern overlap
+    array<Texture@> blueMasks = { Assets::picture(wideBy, highBy), Assets::picture(wideBy, highBy),
+                                  Assets::picture(wideBy, highBy) };
+    Texture@ both = Assets::picture(wideBy, highBy);  // where the two copies of the pattern overlap
     bool themed = false;
     int card = -1;                // the title card showing, if any
     array<Vec2> corners;
@@ -280,6 +297,13 @@ class Main : Screen
     int vblank = 0;
     int shown = -1;
     bool playing = false;
+    uint filledDecode = 0, filledFlip = 0;   // what fill() made its colours from
+    array<uint> filledPalette;
+    array<Color> filledColors;
+    array<uint> quads;
+    int gridBuilt = -1;           // the colour grid's mesh, for the plain look
+    array<Vec2> gridPoints;
+    array<Color> gridTints;
 
     Main()
     {
@@ -290,9 +314,12 @@ class Main : Screen
         @steps = Packed(Assets::read("asset:strips.bin"));
         @laterSteps = Packed(Assets::read("asset:strips2.bin"));
         browns.load("asset:brown.bin");
-        danceCurves.load("asset:dance.curves");
-        blueCurves.load("asset:blue.curves");
-        finaleCurves.load("asset:finale.curves");
+        if (!small)
+        {
+            danceCurves.load("asset:dance.curves");
+            blueCurves.load("asset:blue.curves");
+            finaleCurves.load("asset:finale.curves");
+        }
         Packed brownPalette(Assets::read("asset:brown.pal"));
         brownPalette.bigEndian = true;
         for (uint i = 0; i < 32; i++)
@@ -344,7 +371,7 @@ class Main : Screen
 
     void onKey(const string &in key, bool down)
     {
-        if (down && key == "M")
+        if (down && key == "M" && !small)
             modern = !modern;
     }
 
@@ -457,15 +484,55 @@ class Main : Screen
         return kept;
     }
 
-    // Draws the part on show, then smooths its edges if it has dancers.
+    // Draws the part on show, then puts the modern look's camera over it.
     void draw(Canvas@ c)
     {
         drawPart(c);
-        // Not over the cards, the words, the cube or the pictures: lettering stays as sharp as it is.
+        if (!modern)
+            return;
+        // Not over the cards, the words, the cube or the pictures: lettering stays as sharp and still as it is.
         bool words = (vblank >= DANCE_END && vblank < STRIPS_END) || (vblank >= BRITE_END && vblank < STRIPS2_END);
-        bool dancing = vblank < END || (vblank >= CARDS_END && vblank < ENDING_END && !words);
-        if (modern && dancing && !(vblank >= FIRE_END && vblank < MIRROR_END))
-            c.effect(smoothing);
+        bool cube = vblank >= FIRE_END && vblank < MIRROR_END;
+        bool dancing = (vblank < END || (vblank >= CARDS_END && vblank < ENDING_END && !words)) && !cube;
+
+        // A slow drift, which the zoom leaves room for.
+        float zoom = 1, x = 0, y = 0;
+        if (dancing)
+        {
+            zoom = 1.02f;
+            x = 0.008f * sin(time * 0.43f);
+            y = 0.007f * sin(time * 0.31f + 1);
+        }
+        // Into each new part with a flash and a lurch.
+        float cut = transition();
+        look.set(0, zoom + 0.07f * cut);
+        look.set(1, x);
+        look.set(2, y);
+        look.set(3, 0.85f * cut * cut);
+        look.set(4, dancing ? 1.0f : 0.0f);
+        c.effect(look);
+    }
+
+    // 1 as a part gives way to the next, dying away to either side.
+    float transition()
+    {
+        array<int> cuts = { CARDS_END, DANCE_END, STRIPS_END, ECHO_END, GRID_END, BRITE_END, STRIPS2_END, BLUE_END,
+                            BROWN_END, FIRE_END, MIRROR_END, FINALE_END };
+        float now = time * VBLANK, most = 0;
+        for (uint i = 0; i < cuts.length(); i++)
+        {
+            float from = now - cuts[i];
+            float near = from < 0 ? 1 + from / 5 : 1 - from / 14;   // quicker in than out
+            if (near > most)
+                most = near;
+        }
+        return most;
+    }
+
+    // Nearer than what is behind them, the curved dancers are a little larger and sway against it.
+    void stand(Curves@ curves)
+    {
+        curves.sway = 14 * sin(time * 0.7f);
     }
 
     void update(float dt)
@@ -497,6 +564,7 @@ class Main : Screen
             briteShown = -1;
             echoShown = -1;
             gridShown = -1;
+            gridBuilt = -1;
             themed = false;
             time = 0;
             vblank = 0;
@@ -701,7 +769,7 @@ class Main : Screen
     {
         array<Vec2> uvs(points.length());
         for (uint i = 0; i < points.length(); i++)
-            uvs[i] = Vec2(((points[i].x - 160) * 352 / 960 + 64 + x) / 1024, (points[i].y * 290 / 720 + y) / 512);
+            uvs[i] = Vec2(((points[i].x - 160) * 352 / 960 + 64 + x) / 768, (points[i].y * 290 / 720 + y) / 512);
         return uvs;
     }
 
@@ -745,6 +813,7 @@ class Main : Screen
         array<uint> two = { 0, 1, 2, 0, 2, 3 };
         if (c.beginPicture(both, Color(0, 0, 0)))
         {
+            c.design(1280, 720);
             array<Vec2> all = { Vec2(0, 0), Vec2(1280, 0), Vec2(1280, 720), Vec2(0, 720) };
             c.mesh(pattern, all, shifted(stage, x, ya), White, two);
             c.blend = BlendMultiply;
@@ -766,6 +835,7 @@ class Main : Screen
         }
         float at = (time * VBLANK - CARDS_END) / 2;
         int last = danceCurves.frames.length() - 1;
+        stand(danceCurves);
         if (modern && danceCurves.blend(at < last ? int(at) : last, at < last ? at - int(at) : 0, pictures))
         {
             halo(c, danceCurves, Color(0, 0, 0), light);
@@ -793,6 +863,7 @@ class Main : Screen
         {
             if (!c.beginPicture(blueMasks[i], Color(0, 0, 0)))
                 continue;
+            c.design(1280, 720);
             c.mesh(pattern, all, i == 1 ? b : a, White, two);
             c.blend = i == 2 ? BlendMultiply : BlendSubtract;
             c.mesh(pattern, all, i == 1 ? a : b, White, two);
@@ -869,6 +940,7 @@ class Main : Screen
         }
         array<uint> inside = { palette[1], palette[3], palette[5], palette[7] };
         float at = (time * VBLANK - STRIPS2_END) * 376 / (BLUE_END - STRIPS2_END);
+        stand(blueCurves);
         if (modern && blueCurves.blend(number - 1, number < 376 ? at - int(at) : 0, pictures))
         {
             halo(c, blueCurves, Color(0, 0, 0));
@@ -979,7 +1051,8 @@ class Main : Screen
 
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
         c.rect(0, 0, 1280, 720, amiga(inverted ? echoColours[0] ^ 0xFFF : echoColours[0]));
-        halo(c, seen(echoCorners, echoMasks, echoColours), Color(0, 0, 0), 0.35f);   // faint, or the echoes stand out
+        if (modern)
+            halo(c, seen(echoCorners, echoMasks, echoColours), Color(0, 0, 0), 0.35f);   // faint, or the echoes stand out
         fill(c, echoCorners, echoMasks, echoColours, inverted ? 0xFFF : 0);
     }
 
@@ -993,6 +1066,12 @@ class Main : Screen
             gridded.decode(tick, gridCorners, gridMasks);
             gridShown = tick;
         }
+        // The plain look puts it all in one mesh, made once for each picture.
+        if (!modern && tick == gridBuilt)
+        {
+            drawBuilt(c);
+            return;
+        }
         // The colours of each cell behind, then of each cell inside the echo.
         const uint cells = 15 * 17;
         array<Color> behind(cells), inside(cells);
@@ -1004,6 +1083,11 @@ class Main : Screen
 
         const float wide = 960.0f / 15, high = 720.0f / 17;
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        if (!modern)
+        {
+            gridPoints.resize(0);
+            gridTints.resize(0);
+        }
         for (int row = 0; row < 17; row++)
             for (int column = -3; column < 18; column++)
             {
@@ -1011,7 +1095,8 @@ class Main : Screen
                 float x = 160 + column * wide, y = row * high;
                 if (!modern)
                 {
-                    c.rect(x, y, wide, high, behind[row * 15 + from]);
+                    keep(Vec2(x, y), Vec2(x + wide, y), Vec2(x + wide, y + high), Vec2(x, y + high),
+                         behind[row * 15 + from]);
                     continue;
                 }
                 array<Vec2> square = { Vec2(x, y), Vec2(x + wide, y), Vec2(x + wide, y + high), Vec2(x, y + high) };
@@ -1029,6 +1114,11 @@ class Main : Screen
             // The dancer, with or without the echo under it, is black.
             if (gridMasks[i] != 2)
             {
+                if (!modern)
+                {
+                    keep(quad[0], quad[1], quad[2], quad[3], Color(0, 0, 0));
+                    continue;
+                }
                 array<uint> two = { 0, 1, 2, 0, 2, 3 };
                 c.mesh(null, quad, quad, Color(0, 0, 0), two);
                 continue;
@@ -1057,7 +1147,7 @@ class Main : Screen
                     array<uint> two = { 0, 1, 2, 0, 2, 3 };
                     if (!modern)
                     {
-                        c.mesh(null, piece, piece, inside[row * 15 + cell], two);
+                        keep(piece[0], piece[1], piece[2], piece[3], inside[row * 15 + cell]);
                         continue;
                     }
                     array<Color> tints(4);
@@ -1068,6 +1158,49 @@ class Main : Screen
                 y = next;
             }
         }
+        if (!modern)
+        {
+            gridBuilt = tick;
+            drawBuilt(c);
+        }
+    }
+
+    void keep(const Vec2 &in a, const Vec2 &in b, const Vec2 &in d, const Vec2 &in e, const Color &in colour)
+    {
+        gridPoints.insertLast(a); gridPoints.insertLast(b); gridPoints.insertLast(d); gridPoints.insertLast(e);
+        for (uint i = 0; i < 4; i++)
+            gridTints.insertLast(colour);
+    }
+
+    // What keep() has gathered, up to 4096 points to a mesh.
+    void drawBuilt(Canvas@ c)
+    {
+        for (uint first = 0; first < gridPoints.length(); first += 4000)
+        {
+            uint count = gridPoints.length() - first;
+            if (count > 4000)
+                count = 4000;
+            for (uint i = quads.length() / 6; i < count / 4; i++)
+            {
+                quads.insertLast(i * 4); quads.insertLast(i * 4 + 1); quads.insertLast(i * 4 + 2);
+                quads.insertLast(i * 4); quads.insertLast(i * 4 + 2); quads.insertLast(i * 4 + 3);
+            }
+            array<uint> triangles = quads;
+            triangles.resize(count / 4 * 6);
+            if (first == 0 && count == gridPoints.length())
+            {
+                c.mesh(null, gridPoints, gridPoints, White, triangles, gridTints);
+                return;
+            }
+            array<Vec2> points(count);
+            array<Color> colors(count);
+            for (uint i = 0; i < count; i++)
+            {
+                points[i] = gridPoints[first + i];
+                colors[i] = gridTints[first + i];
+            }
+            c.mesh(null, points, points, White, triangles, colors);
+        }
     }
 
     float within(float x, float low, float high) { return x < low ? low : x > high ? high : x; }
@@ -1075,32 +1208,54 @@ class Main : Screen
     void fill(Canvas@ c, const array<Vec2> &in corners, const array<uint> &in masks, const array<uint> &in palette,
               uint flip)
     {
+        // The pictures change 25 times a second and are drawn more often than that: the colours and triangles are
+        // only made again when the picture or its palette is new.
+        bool fresh = decodes != filledDecode || flip != filledFlip || palette != filledPalette;
+        if (fresh)
+        {
+            filledDecode = decodes;
+            filledFlip = flip;
+            filledPalette = palette;
+            array<Color> shade(palette.length());
+            for (uint i = 0; i < palette.length(); i++)
+                shade[i] = amiga(palette[i] ^ flip);
+            filledColors.resize(masks.length() * 4);
+            for (uint i = 0; i < masks.length(); i++)
+            {
+                Color k = shade[masks[i]];
+                filledColors[i * 4] = k;
+                filledColors[i * 4 + 1] = k;
+                filledColors[i * 4 + 2] = k;
+                filledColors[i * 4 + 3] = k;
+            }
+        }
         // Up to 4096 points to a mesh.
         for (uint first = 0; first < masks.length(); first += 1000)
         {
             uint count = masks.length() - first;
             if (count > 1000)
                 count = 1000;
-            array<Vec2> points(count * 4);
-            array<Color> colors(count * 4);
-            array<uint> triangles(count * 6);
-            for (uint i = 0; i < count; i++)
+            // The same for any picture of as many pieces, so only ever added to.
+            for (uint i = quads.length() / 6; i < count; i++)
             {
-                uint rgb = palette[masks[first + i]];
-                Color k = amiga(rgb ^ flip);
-                for (uint j = 0; j < 4; j++)
-                {
-                    points[i * 4 + j] = corners[(first + i) * 4 + j];
-                    colors[i * 4 + j] = k;
-                }
-                triangles[i * 6] = i * 4;
-                triangles[i * 6 + 1] = i * 4 + 1;
-                triangles[i * 6 + 2] = i * 4 + 2;
-                triangles[i * 6 + 3] = i * 4;
-                triangles[i * 6 + 4] = i * 4 + 2;
-                triangles[i * 6 + 5] = i * 4 + 3;
+                quads.insertLast(i * 4); quads.insertLast(i * 4 + 1); quads.insertLast(i * 4 + 2);
+                quads.insertLast(i * 4); quads.insertLast(i * 4 + 2); quads.insertLast(i * 4 + 3);
             }
-            c.mesh(null, points, points, White, triangles, colors);
+            array<uint> triangles = quads;
+            triangles.resize(count * 6);
+            if (masks.length() <= 1000)
+                c.mesh(null, corners, corners, White, triangles, filledColors);
+            else
+            {
+                array<Vec2> points(count * 4);
+                array<Color> colors(count * 4);
+                for (uint i = 0; i < count * 4; i++)
+                {
+                    points[i] = corners[first * 4 + i];
+                    colors[i] = filledColors[first * 4 + i];
+                }
+                c.mesh(null, points, points, White, triangles, colors);
+            }
         }
     }
 
@@ -1185,6 +1340,7 @@ class Main : Screen
 
         float at = (time * VBLANK - LAST_END) / 2;
         int last = finaleCurves.frames.length() - 1;
+        stand(finaleCurves);
         bool curved = modern && finaleCurves.blend(at < last ? int(at) : last, at < last ? at - int(at) : 0, pictures);
         if (curved)
             halo(c, finaleCurves, Color(1, 1, 1), 2.5f);
@@ -1334,9 +1490,9 @@ class Main : Screen
     void halfBrite(Canvas@ c, const array<Vec2> &in points, const array<uint> &in which,
                    const array<uint> &in palette, Texture@ shade)
     {
-        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
         c.rect(0, 0, 1280, 720, amiga(palette[0]));
-        halo(c, seen(points, which, palette), Color(0, 0, 0), 0.35f);
+        if (modern)
+            halo(c, seen(points, which, palette), Color(0, 0, 0), 0.35f);
         fill(c, points, which, palette, 0);
         c.blend = BlendMultiply;
         spread(c, shade, White);
