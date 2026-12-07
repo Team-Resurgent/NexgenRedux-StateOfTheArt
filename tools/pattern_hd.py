@@ -1,4 +1,4 @@
-"""Makes pattern_hd.png, the ring pattern at twice its size with smooth circles, from pattern.png:
+"""Makes pattern_hd.png, the ring pattern at twice its size with smooth circles, from art/pattern.png:
 python tools/pattern_hd.py (needs numpy and Pillow; run after tools/extract.py)."""
 from pathlib import Path
 
@@ -9,7 +9,7 @@ ASSETS = Path(__file__).resolve().parent.parent / "media" / "sota" / "main" / "a
 # The pattern fills 768 of the picture's 1024 columns; its rings are circles about this point.
 USED, CENTRE_X, CENTRE_Y, STEP = 768, 383.5, 255.5, 0.25
 
-bits = np.array(Image.open(ASSETS / "pattern.png"))[:, :USED].astype(float)
+bits = np.array(Image.open(ASSETS.parents[3] / "art" / "pattern.png"))[:, :USED].astype(float)
 
 # How often a pixel is set at each distance from the centre: where that passes a half, a ring begins or ends.
 y, x = np.mgrid[0:512, 0:USED]

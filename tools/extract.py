@@ -163,7 +163,8 @@ wide = bytearray(1024 * 512)
 for y in range(512):
     for u in range(768):
         wide[y * 1024 + u] = ring(u - 64, y)
-png("pattern.png", 1024, 512, wide, bytes([0, 0, 0, 255, 255, 255]))
+# Kept out of the assets: the demo shows pattern_hd.png, which tools/pattern_hd.py makes from this.
+png(ROOT / "art" / "pattern.png", 1024, 512, wide, bytes([0, 0, 0, 255, 255, 255]))
 
 # The main soundtrack sits behind its replay code; its last samples load later, from track 60.
 module = disk[24 * TRACK + 0x1226:66 * TRACK]
