@@ -1,4 +1,4 @@
-"""Makes end_hd.png, the closing picture at three times its size with smooth-edged lettering, from end.png:
+"""Makes end_hd.png, the closing picture at three times its size with smooth-edged lettering, from art/end.png:
 python tools/end_hd.py (needs Pillow; run after tools/extract.py)."""
 from pathlib import Path
 
@@ -6,7 +6,7 @@ from PIL import Image, ImageFilter
 
 ASSETS = Path(__file__).resolve().parent.parent / "media" / "sota" / "main" / "asset"
 
-source = Image.open(ASSETS / "end.png").convert("RGB")
+source = Image.open(ASSETS.parents[3] / "art" / "end.png").convert("RGB")
 wide, high = source.size
 # A stray line in the bottom right corner is left out.
 source.paste((255, 255, 255), (wide - 20, high - 2, wide, high))
