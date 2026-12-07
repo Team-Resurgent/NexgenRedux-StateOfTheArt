@@ -214,7 +214,7 @@ class Main : Screen
     uint wideBy = small ? 640 : 1920, highBy = small ? 360 : 1080;
     string art = small ? "_sd.png" : "_hd.png";   // pictures: the Xbox has a set at half the size
     Curves danceCurves, blueCurves, finaleCurves;
-    Texture@ figure = Assets::picture(small ? 640 : 1920, small ? 360 : 1080);   // the last dance's dancer, holes and all
+    Texture@ figure = Assets::picture(small ? 640 : 1920, small ? 360 : 1080);   // the last dance's blocks of colour
     Effect@ look = Assets::effect("asset:modern.fx");
     Texture@ silhouette = Assets::picture(320, 180);   // small, so it is soft when drawn large
     Sound@ music = Assets::sound("asset:music.mod");
@@ -280,6 +280,7 @@ class Main : Screen
     array<Vec2> finaleCorners;
     array<uint> finaleMasks;
     int finaleShown = -1;
+    array<Color> finaleCells(15 * 17);
     Pictures endings;
     Packed@ endingSteps;
     Packed@ endingPaths;
@@ -475,32 +476,6 @@ class Main : Screen
                 c.image(silhouette, cos(angle) * ring * 6, sin(angle) * ring * 6, 1280, 720,
                         Color(colour.r, colour.g, colour.b, 0.07f * strength));
             }
-    }
-
-    // The last dance's lines of colour, each running into the next, but for the sharp edges between its bands.
-    void graded(Canvas@ c, const array<uint> &in lines)
-    {
-        array<Vec2> points(lines.length() * 4);
-        array<Color> colors(lines.length() * 4);
-        array<uint> triangles(lines.length() * 6);
-        for (uint y = 0; y < lines.length(); y++)
-        {
-            uint a = lines[y], b = y + 1 < lines.length() ? lines[y + 1] : a;
-            for (uint s = 0; s < 12; s += 4)
-                if (abs(int((a >> s) & 15) - int((b >> s) & 15)) > 3)
-                    b = a;
-            float top = y * 720.0f / 290, bottom = (y + 1) * 720.0f / 290;
-            points[y * 4] = Vec2(0, top);
-            points[y * 4 + 1] = Vec2(1280, top);
-            points[y * 4 + 2] = Vec2(1280, bottom);
-            points[y * 4 + 3] = Vec2(0, bottom);
-            colors[y * 4] = colors[y * 4 + 1] = amiga(a);
-            colors[y * 4 + 2] = colors[y * 4 + 3] = amiga(b);
-            array<uint> two = { 0, 1, 2, 0, 2, 3 };
-            for (uint k = 0; k < 6; k++)
-                triangles[y * 6 + k] = y * 4 + two[k];
-        }
-        c.mesh(null, points, points, White, triangles, colors);
     }
 
     // The colour grid's cells run into one another: the colour where cells meet is the mean of those that do.
@@ -1141,17 +1116,7 @@ class Main : Screen
 
         const float wide = 960.0f / 15, high = 720.0f / 17;
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        for (int row = 0; row < 17; row++)
-            for (int column = -3; column < 18; column++)
-            {
-                int from = column < 0 ? -1 - column : column > 14 ? 29 - column : column;
-                float x = 160 + column * wide, y = row * high;
-                array<Vec2> square = { Vec2(x, y), Vec2(x + wide, y), Vec2(x + wide, y + high), Vec2(x, y + high) };
-                array<Color> tints = { meeting(behind, column, row), meeting(behind, column + 1, row),
-                                       meeting(behind, column + 1, row + 1), meeting(behind, column, row + 1) };
-                array<uint> halves = { 0, 1, 2, 0, 2, 3 };
-                c.mesh(null, square, square, White, halves, tints);
-            }
+        blocks(c, behind);
 
         halo(c, gridCorners, Color(0, 0, 0), 0.35f);
         for (uint i = 0; i < gridMasks.length(); i++)
@@ -1306,6 +1271,7 @@ class Main : Screen
             c.rect(0, 0, 1280, 720, Color(1, 1, 1, 1 - arrived));
     }
 
+    // The long last dance: only the dancer's outline, over blocks of colour that keep changing.
     void drawFinale(Canvas@ c)
     {
         int tick = (vblank - LAST_END) / 2;
@@ -1314,52 +1280,88 @@ class Main : Screen
         if (tick != finaleShown)
         {
             finales.decode(tick, finaleCorners, finaleMasks);
+            finaleBlocks(tick);
             finaleShown = tick;
         }
-        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        finaleColours.position = tick * 290 * 2;
-        array<uint> lines(290);
-        for (uint y = 0; y < 290; y++)
-            lines[y] = finaleColours.readU16();
+        // The blocks go into a picture first: the dancer's inside is filled from it.
+        if (!c.beginPicture(figure, Color(0, 0, 0)))
+            return;
+        c.design(1280, 720);
         if (modern)
-            graded(c, lines);
+            blocks(c, finaleCells);
         else
-            for (uint y = 0; y < 290; y++)
-                c.rect(0, y * 720.0f / 290, 1280, 720.0f / 290, amiga(lines[y]));
+            c.quads(cellCorners, cellColours, finaleCells);
+        c.endPicture();
+        c.design(1280, 720);
+        c.image(figure, 0, 0, 1280, 720);
 
         float at = (time * VBLANK - LAST_END) / 2;
         int last = finaleCurves.frames.length() - 1;
         stand(finaleCurves);
-        bool curved = finaleCurves.blend(at < last ? int(at) : last, at < last ? at - int(at) : 0, pictures);
-        if (curved)
-            halo(c, finaleCurves, Color(1, 1, 1), 2.5f);
-        else
-            halo(c, finaleCorners, Color(1, 1, 1), 2.5f);
-        if (curved && c.beginPicture(figure, Color(0, 0, 0, 0)))
+        if (finaleCurves.blend(at < last ? int(at) : last, at < last ? at - int(at) : 0, pictures))
         {
-            c.design(1280, 720);
-            if (finaleCurves.solidTriangles.length() > 0)
-                c.mesh(null, finaleCurves.solid, finaleCurves.solid, Color(0, 0, 0), finaleCurves.solidTriangles);
-            c.blend = BlendNone;
-            if (finaleCurves.holeTriangles.length() > 0)
-                c.mesh(null, finaleCurves.holes, finaleCurves.holes, Color(0, 0, 0, 0), finaleCurves.holeTriangles);
-            c.blend = BlendAlpha;
-            c.endPicture();
-            c.design(1280, 720);
-            c.image(figure, 0, 0, 1280, 720);
-            c.image(figure, 960.0f / 352, -720.0f / 290, 1280, 720);
+            outline(c, finaleCurves.solid, finaleCurves.solidTriangles);
+            outline(c, finaleCurves.holes, finaleCurves.holeTriangles);
             return;
         }
-        // The other bitplanes show the same drawing a pixel right, a line up and both: all black.
-        array<uint> black = { 0, 0 };
-        array<Vec2> offset(finaleCorners.length());
-        for (uint copy = 0; copy < 3; copy++)
+        // A few pictures have no curves: their pieces do the same, all at once.
+        array<uint> triangles;
+        for (uint i = 0; i < finaleMasks.length() && i < 1024; i++)
         {
-            float x = copy != 1 ? 960.0f / 352 : 0, y = copy != 0 ? -720.0f / 290 : 0;
-            for (uint i = 0; i < offset.length(); i++)
-                offset[i] = Vec2(finaleCorners[i].x + x, finaleCorners[i].y + y);
-            fill(c, offset, finaleMasks, black, 0);
+            uint n = i * 4;
+            triangles.insertLast(n); triangles.insertLast(n + 1); triangles.insertLast(n + 2);
+            triangles.insertLast(n); triangles.insertLast(n + 2); triangles.insertLast(n + 3);
         }
+        outline(c, finaleCorners, triangles);
+    }
+
+    // As the original gets its line: the shape in black a little out each way, then what is behind put back inside it.
+    void outline(Canvas@ c, const array<Vec2> &in points, const array<uint> &in triangles)
+    {
+        if (triangles.length() == 0)
+            return;
+        const float line = 3;
+        array<Vec2> moved;
+        for (uint way = 0; way < 4; way++)
+        {
+            Vec2 move(way == 0 ? -line : way == 1 ? line : 0, way == 2 ? -line : way == 3 ? line : 0);
+            blendPoints(moved, points, points, 0, Vec2(1, 1), move);
+            c.mesh(null, moved, moved, Color(0, 0, 0), triangles);
+        }
+        blendPoints(moved, points, points, 0, Vec2(1.0f / 1280, 1.0f / 720));
+        c.mesh(figure, points, moved, White, triangles);
+    }
+
+    // The picture's colours: 17 rows of 15 blocks. The data has a colour for each of 290 lines, the blocks of a row one
+    // after another down it: the first row's among its 47 lines, the rest 16 lines to a row. The last row has only 3
+    // lines, so takes the rest from the one above.
+    void finaleBlocks(int tick)
+    {
+        for (int row = 0; row < 17; row++)
+            for (int column = 0; column < 15; column++)
+            {
+                int line = (row == 0 ? 15 : 47 + 16 * (row - 1)) + column;
+                if (line >= 290)
+                    line -= 16;
+                finaleColours.position = (tick * 290 + line) * 2;
+                finaleCells[row * 15 + column] = amigaColours[finaleColours.readU16() & 4095];
+            }
+    }
+
+    // The blocks of a colour grid running into one another, out to the sides in a mirror.
+    void blocks(Canvas@ c, const array<Color> &in cells)
+    {
+        const float wide = 960.0f / 15, high = 720.0f / 17;
+        for (int row = 0; row < 17; row++)
+            for (int column = -3; column < 18; column++)
+            {
+                float x = 160 + column * wide, y = row * high;
+                array<Vec2> square = { Vec2(x, y), Vec2(x + wide, y), Vec2(x + wide, y + high), Vec2(x, y + high) };
+                array<Color> tints = { meeting(cells, column, row), meeting(cells, column + 1, row),
+                                       meeting(cells, column + 1, row + 1), meeting(cells, column, row + 1) };
+                array<uint> halves = { 0, 1, 2, 0, 2, 3 };
+                c.mesh(null, square, square, White, halves, tints);
+            }
     }
 
     void drawLast(Canvas@ c)

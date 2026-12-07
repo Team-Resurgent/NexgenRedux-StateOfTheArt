@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  # The branch, tag or commit of NexgenRedux to build with. The demo needs 54f264b or later.
+  # The branch, tag or commit of NexgenRedux to build with. The demo needs 38c00e3 or later.
   ENGINE_REF: "1.0.5"
 
 jobs:
