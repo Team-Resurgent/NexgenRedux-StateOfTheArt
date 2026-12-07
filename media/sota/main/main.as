@@ -17,6 +17,7 @@ const int BLUE_END = STRIPS2_END + 848;  // the dancer in changing colours; leng
 const int BROWN_END = BLUE_END + 715;    // the half-brite echoes again
 const int FIRE_END = BROWN_END + 1618;   // and a third time, longer
 const int MIRROR_END = FIRE_END + 816;   // layered shapes, between white flashes
+const int LAST_END = MIRROR_END + 1041;  // half-brite echoes once more, paling to white
 const int MUSIC_AT = 110;         // estimated: the original starts it once its tracks have loaded
 
 // The intro's pictures, already cut into trapezoids by tools/shapes.py.
@@ -126,6 +127,12 @@ class Main : Screen
     array<Vec2> mirrorCorners;
     array<uint> mirrorMasks;
     int mirrorShown = -1;
+    Pictures lasts;
+    array<uint> lastColours;
+    string lastFlags;
+    array<Vec2> lastCorners;
+    array<uint> lastMasks;
+    int lastShown = -1;
     Pictures blues;
     Packed@ bluePaths;
     array<Texture@> blueMasks = { Assets::picture(960, 720), Assets::picture(960, 720), Assets::picture(960, 720) };
@@ -163,6 +170,12 @@ class Main : Screen
         mirrorPalette.bigEndian = true;
         for (uint i = 0; i < 48; i++)
             mirrorColours.insertLast(mirrorPalette.readU16());
+        lasts.load("asset:last.bin");
+        lastFlags = Assets::read("asset:last.flags");
+        Packed lastPalette(Assets::read("asset:last.pal"));
+        lastPalette.bigEndian = true;
+        for (uint i = 0; i < 64; i++)
+            lastColours.insertLast(lastPalette.readU16());
         blues.load("asset:blue.bin");
         @bluePaths = Packed(Assets::read("asset:blue.paths"));
         bluePaths.bigEndian = true;
@@ -192,8 +205,9 @@ class Main : Screen
             playing = true;
         }
         // Past what is ported: start again.
-        if (vblank >= MIRROR_END)
+        if (vblank >= LAST_END)
         {
+            lastShown = -1;
             mirrorShown = -1;
             fireShown = -1;
             brownShown = -1;
@@ -258,6 +272,11 @@ class Main : Screen
     void draw(Canvas@ c)
     {
         c.design(1280, 720);
+        if (vblank >= MIRROR_END)
+        {
+            drawLast(c);
+            return;
+        }
         if (vblank >= FIRE_END)
         {
             drawMirror(c);
@@ -680,6 +699,36 @@ class Main : Screen
             }
             c.mesh(null, points, points, White, triangles, colors);
         }
+    }
+
+    void drawLast(Canvas@ c)
+    {
+        int tick = (vblank - MIRROR_END) / 2;
+        Texture@ shade = brownShades[((tick + 2) % 8) / 2];
+        // At the end only the pattern is left, and its two colours pale to white in eleven steps.
+        if (tick >= int(lasts.frames.length()))
+        {
+            int k = tick - int(lasts.frames.length()) + 1;
+            c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+            // The pattern picture is 1 where the bit is clear and a half where it is set. The set colour is the
+            // lighter of the two, so start above it and take the picture away.
+            Color set = amiga(blend(0x502, 0xFFF, k, 11)), clear = amiga(blend(0x201, 0xFFF, k, 11));
+            c.rect(160, 0, 960, 720, Color(2 * set.r - clear.r, 2 * set.g - clear.g, 2 * set.b - clear.b));
+            c.blend = BlendSubtract;
+            c.image(shade, 160, 0, 960, 720, Color(2 * (set.r - clear.r), 2 * (set.g - clear.g),
+                                                   2 * (set.b - clear.b)));
+            c.blend = BlendAlpha;
+            return;
+        }
+        if (tick != lastShown)
+        {
+            lasts.decode(tick, lastCorners, lastMasks);
+            lastShown = tick;
+        }
+        array<uint> palette(32);
+        for (uint i = 0; i < 32; i++)
+            palette[i] = lastColours[32 * lastFlags[tick] + i];
+        halfBrite(c, lastCorners, lastMasks, palette, shade);
     }
 
     void drawMirror(Canvas@ c)

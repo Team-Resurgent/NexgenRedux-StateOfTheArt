@@ -271,3 +271,10 @@ save("fire.pal", struct.pack(">32H", *brite.last_palette(code)))
 code = tracks(134, 5)
 save("mirror.bin", shapes.pack(mirror.convert(code)))
 save("mirror.pal", struct.pack(">48H", *mirror.palettes(code)))
+
+# The half-brite effect a fourth time.
+code = tracks(139, 7)
+pictures, flags = brite.fourth_convert(code)
+save("last.bin", shapes.pack(pictures))
+save("last.flags", flags)
+save("last.pal", struct.pack(">64H", *brite.fourth_palettes(code)))

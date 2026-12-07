@@ -170,3 +170,61 @@ def last_convert(code):
         pictures.append(parts)
         flags.append(flag)
     return pictures, bytes(flags)
+
+
+# A fourth time (code on tracks 139 to 145), in two sets of colours that swap during one stretch of its script.
+FOURTH = 0x40000
+FOURTH_TICKS = 509  # then the screen pales to white
+
+
+def fourth_palettes(code):
+    """32 colours, then the 32 of the other set."""
+    order = struct.unpack_from(">31H", code, 0x406C2 - FOURTH)
+
+    def mix(a, b, k):
+        return sum((((a >> s) & 15) + int((((b >> s) & 15) - ((a >> s) & 15)) * k / 11)) << s for s in (0, 4, 8))
+
+    both = []
+    for where in (0x40FB8, 0x40FC0):
+        back, dark, middle, light = struct.unpack_from(">4H", code, where - FOURTH)
+        colours = [back] * 32
+        for k, index in enumerate(order[:10]):
+            colours[index] = mix(dark, middle, k)
+        for k, index in enumerate(order[10:21]):
+            colours[index] = mix(middle, light, k)
+        for index in order[21:]:
+            colours[index] = mix(middle, light, 2)
+        both += colours
+    return both
+
+
+def fourth_convert(code):
+    """(pictures, one byte for each: whether the other colours are showing)."""
+    data = code[0x41174 - FOURTH:]
+    frames, at = shapes.sequence(data), 2
+    number, entry, other = 44, 0, 0  # the count of pictures starts part of the way up
+    drawn, pictures, flags = [[]], [], bytearray()
+    for tick in range(FOURTH_TICKS):
+        parts = []
+        if tick >= 2:
+            number += 1
+            if number % 11 == 0:
+                base, start = struct.unpack_from(">2I", code, 0x403A2 - FOURTH + 8 * entry)
+                entry = (entry + 1) % 51
+                data = code[base - FOURTH:]
+                frames, at = shapes.sequence(data), start
+            step = (number - 1) % 11
+            # From the 25th to the 34th place in the script the echoes gather again each time; elsewhere they trail.
+            gathering = number < 50 or 25 <= entry <= 34
+            spread = min(4, step) if gathering else 4
+            if step == 0 and entry >= 25 and gathering:
+                other ^= 1
+            newest = len(drawn) - 1
+            for plane in range(1, 6):
+                age = max(0, plane - (5 - spread))
+                parts += [(plane, points) for points in drawn[max(0, newest - age)]]
+            drawn.append([points for _, points in shapes.placed(data, frames[at])] if at < len(frames) else [])
+            at += 1
+        pictures.append(parts)
+        flags.append(other)
+    return pictures, bytes(flags)

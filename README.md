@@ -1,6 +1,6 @@
 # State of the Art, native port
 
-A work in progress: the intro, title cards, production screen, striped dancer, picture strips, echo dancer, colour-grid dancer, half-brite dancer, second strips, blue dancer and two more half-brite dancers and layered shapes of **State of the Art** by **Spaceballs** (Amiga, 1992), redrawn from the disk's own shape
+A work in progress: the intro, title cards, production screen, striped dancer, picture strips, echo dancer, colour-grid dancer, half-brite dancer, second strips, blue dancer and two more half-brite dancers and layered shapes and a fourth half-brite dancer of **State of the Art** by **Spaceballs** (Amiga, 1992), redrawn from the disk's own shape
 data by a [Nexgen Redux](https://github.com/Team-Resurgent/NexgenRedux) screen. The demo, its artwork and its music
 belong to its authors. Ask them before publishing this repository.
 
