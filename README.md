@@ -25,6 +25,6 @@ Run `nexgen.exe` (Windows). The script is `media/sota/main/main.as`.
 
 **Flashing images:** like the original, the ending strobes quickly for about 20 seconds.
 
-Press M while it plays to switch between the modern look (smoothed edges, a soft glow or shadow round the dancers, curved outlines and blended movement in three of the dances, smooth colour gradients, a shimmer where the yellow rings overlap, a slow camera drift, flashes between parts and dancers that sway in front of their background) and the plain one.
+The HD look has smoothed edges, a soft glow or shadow round the dancers, curved outlines and blended movement in three of the dances, smooth colour gradients, a shimmer where the yellow rings overlap, a slow camera drift, flashes between parts and dancers that sway in front of their background.
 
-On the original Xbox it shows the plain look, with the `_sd` pictures that `tools/xbox.py` makes at half size: the console has 64 MB.
+On the original Xbox it shows a plainer look, with the `_sd` pictures that `tools/xbox.py` makes at half size: the console has 64 MB.

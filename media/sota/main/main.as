@@ -206,7 +206,7 @@ Color fade(uint from, uint to, int vblank, int start, int length)
 class Main : Screen
 {
     Pictures pictures;
-    // The modern look, M to switch: the dancers' edges smoothed, and a soft glow or shadow round them.
+    // The HD look: the dancers' edges smoothed, a soft glow or shadow round them, and the rest.
     // The original Xbox has 64 MB for everything: it gets the plain look, and smaller pictures to work in.
     bool small = App::gpu == "d3d8";
     bool modern = !small;
@@ -367,12 +367,6 @@ class Main : Screen
         colours.bigEndian = true;
         for (uint i = 0; i < 32; i++)
             echoColours.insertLast(colours.readU16());
-    }
-
-    void onKey(const string &in key, bool down)
-    {
-        if (down && key == "M" && !small)
-            modern = !modern;
     }
 
     // A soft halo of a colour round the shapes, to be drawn before them. White is a glow, black a shadow.
