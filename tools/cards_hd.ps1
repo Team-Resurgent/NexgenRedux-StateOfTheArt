@@ -68,15 +68,18 @@ $e = New-Shape @(
 Save-Card "card1_hd.png" $dark $light @($s, (Box 39 0 138.7 30), (Box 69.5 29 107.5 266.5), $a,
     (Box 198.5 0 298.5 30), (Box 229.5 29 267.5 266.5), $e) @() 3 (276.5 / 266.5)   # the same slight margins as THE
 
-# OF. The O and F touch: the originals leave a sliver between them.
+# OF, with as much room between the letters as THE has.
 $o = New-Shape @(
     "M 173 0", "C 196 32 205 70 205 130", "L 205 175", "C 205 230 197 264 186 290", "L 13 290",
     "C 2 264 -6 230 -6 175", "L -6 130", "C -6 70 3 32 26 0",
     "M 99.5 38.5", "C 125 38.5 137.5 62 137.5 95", "L 137.5 210", "C 137.5 245 125 266.5 99.5 266.5",
     "C 74 266.5 61.5 245 61.5 210", "L 61.5 95", "C 61.5 62 74 38.5 99.5 38.5")
+$left = New-Object System.Drawing.Drawing2D.Matrix
+$left.Translate(-4, 0)
+$o.Transform($left)
 $f = New-Shape @(
-    "M 204 0", "L 349 0", "L 349 40", "L 274.5 40", "L 274.5 108.5", "L 340.5 108.5", "L 340.5 174",
-    "L 274.5 174", "L 274.5 290", "L 204 290")
+    "M 208.5 0", "L 349 0", "L 349 40", "L 274.5 40", "L 274.5 108.5", "L 340.5 108.5", "L 340.5 174",
+    "L 274.5 174", "L 274.5 290", "L 208.5 290")
 Save-Card "card2_hd.png" $light $dark @($o, $f)
 
 # THE
