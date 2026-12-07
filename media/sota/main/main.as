@@ -62,6 +62,18 @@ class Pictures
         return true;
     }
 
+    // Whether nothing carries on below a piece.
+    bool lowest(const array<uint> &in raw, uint at)
+    {
+        for (uint other = 0; other < raw.length(); other += 7)
+        {
+            if (other != at && raw[other + 2] > raw[other + 1] + 8 && raw[other + 1] + 8 >= raw[at + 2] && raw[other + 3] < raw[at + 6] + 8
+                && raw[other + 4] + 8 > raw[at + 5])
+                return false;
+        }
+        return true;
+    }
+
     // Four corners and a plane mask (1, 2 or 3) for each trapezoid of a picture.
     void decode(int index, array<Vec2> &inout corners, array<uint> &inout masks, float overlap = 0.5f)
     {
@@ -86,8 +98,10 @@ class Pictures
                 continue;
             masks.insertLast(raw[at]);
             float top = raw[at + 1] * sy;
-            // What the picture's bottom edge cuts off ends a line or two short of it on the Amiga: carried past it.
-            float bottom = raw[at + 2] >= 4600 ? 725 : raw[at + 2] * sy;
+            // What the picture's bottom edge cuts off ends up to fourteen lines short of it on the Amiga: carried past it. The
+            // higher ones only where the end is wide and flat, as a cut leg is and a pointed foot is not.
+            bool cut = raw[at + 2] >= 282 * 16 || (raw[at + 2] >= 276 * 16 && raw[at + 6] >= raw[at + 5] + 6 * 16);
+            float bottom = cut && lowest(raw, at) ? 725 : raw[at + 2] * sy;
             float a = 160 + raw[at + 3] * sx, b = 160 + raw[at + 4] * sx;
             float c = 160 + raw[at + 5] * sx, d = 160 + raw[at + 6] * sx;
             // Each piece is grown a little over its neighbours, or the background shows through at the joins.
