@@ -52,7 +52,10 @@ class Pictures
         for (uint i = 0; i < count; i++)
         {
             masks.insertLast(reader.readU8());
-            float top = reader.readU16() * sy, bottom = reader.readU16() * sy;
+            float top = reader.readU16() * sy;
+            uint low = reader.readU16();
+            // What the picture's bottom edge cuts off ends a line or two short of it on the Amiga: carried past it.
+            float bottom = low >= 4600 ? 725 : low * sy;
             float a = 160 + reader.readU16() * sx, b = 160 + reader.readU16() * sx;
             float c = 160 + reader.readU16() * sx, d = 160 + reader.readU16() * sx;
             // Each piece is grown a little over its neighbours, or the background shows through at the joins.
