@@ -142,15 +142,15 @@ class Main : Screen
     int gridShown = -1;
     Pictures brites;
     array<uint> briteColours;
-    array<Texture@> shades = { Assets::texture("asset:brite0.png"), Assets::texture("asset:brite1.png"),
-                               Assets::texture("asset:brite2.png"), Assets::texture("asset:brite3.png") };
+    array<Texture@> shades = { Assets::texture("asset:brite0_hd.png"), Assets::texture("asset:brite1_hd.png"),
+                               Assets::texture("asset:brite2_hd.png"), Assets::texture("asset:brite3_hd.png") };
     array<Vec2> briteCorners;
     array<uint> briteMasks;
     int briteShown = -1;
     Pictures browns;
     array<uint> brownColours;
-    array<Texture@> brownShades = { Assets::texture("asset:brown0.png"), Assets::texture("asset:brown1.png"),
-                                    Assets::texture("asset:brown2.png"), Assets::texture("asset:brown3.png") };
+    array<Texture@> brownShades = { Assets::texture("asset:brown0_hd.png"), Assets::texture("asset:brown1_hd.png"),
+                                    Assets::texture("asset:brown2_hd.png"), Assets::texture("asset:brown3_hd.png") };
     array<Vec2> brownCorners;
     array<uint> brownMasks;
     int brownShown = -1;

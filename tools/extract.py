@@ -265,7 +265,8 @@ def shade(name, plane):
     while not any(rows[-1]):
         rows.pop()
     rows += [row[22:] + row[:22] for row in rows[-24:][:290 - len(rows)]]
-    png(name, 352, 290, pixels(b"".join(rows), 1, 352, 290), bytes([255, 255, 255, 128, 128, 128]))
+    # Into art/: tools/shades_hd.py makes the ones the demo shows from these.
+    png(ROOT / "art" / name, 352, 290, pixels(b"".join(rows), 1, 352, 290), bytes([255, 255, 255, 128, 128, 128]))
 
 
 # The half-brite part, and its four background patterns (loaded earlier by the demo, from tracks 91 to 100).
