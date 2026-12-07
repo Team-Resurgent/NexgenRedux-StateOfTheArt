@@ -800,8 +800,6 @@ class Main : Screen
         array<uint> inside = { palette[1], palette[3], palette[5], palette[7] };
         if (triangles.length() > 0)
             four(c, endingCorners, triangles, inside);
-        // The window is ten lines short of the other parts'.
-        c.rect(0, 720 * 280.0f / 290, 1280, 720 * 10.0f / 290, amiga(palette[0]));
     }
 
     float endingPath(uint at) { endingPaths.position = at; return endingPaths.readU16(); }
