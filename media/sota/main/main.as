@@ -29,7 +29,6 @@ class Pictures
 {
     Packed@ reader;
     array<uint> frames;
-    bool wide = false;   // made for the whole screen, with no sides to cut anything off
 
     void load(const string &in name)
     {
@@ -83,7 +82,7 @@ class Pictures
         for (uint i = 0; i < count; i++)
         {
             uint at = i * 7;
-            if (!wide && hair(raw, at))
+            if (hair(raw, at))
                 continue;
             masks.insertLast(raw[at]);
             float top = raw[at + 1] * sy;
@@ -911,11 +910,10 @@ class Main : Screen
             tick = mirrors.frames.length() - 1;
         if (tick != mirrorShown)
         {
-            mirrors.wide = true;
-            mirrors.decode(tick, mirrorCorners, mirrorMasks, 0.3f);
-            // These were made for the whole screen, not the 4:3 middle of it.
+            mirrors.decode(tick, mirrorCorners, mirrorMasks);
+            // The cube was cut off at the sides of a 4:3 picture: stretched, it fills the whole screen.
             for (uint i = 0; i < mirrorCorners.length(); i++)
-                mirrorCorners[i].x = (mirrorCorners[i].x - 160) * 4 / 3;
+                mirrorCorners[i].x = (mirrorCorners[i].x - 165) * 1280 / 944;   // its edges are just inside 160..1120
             mirrorShown = tick;
         }
         // White from black, then into the first colours; later by way of white into the second and the third.
