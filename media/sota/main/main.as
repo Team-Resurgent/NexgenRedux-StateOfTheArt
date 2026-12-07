@@ -39,6 +39,29 @@ class Pictures
             frames.insertLast(reader.readU32());
     }
 
+    // A shape cut off by a side of the 4:3 picture can leave a sliver a few pixels wide running along that side, which
+    // shows as a line on a wide screen. A narrow piece that has a wider one beside it is part of that one, and stays.
+    bool hair(const array<uint> &in raw, uint at)
+    {
+        bool left = raw[at + 4] <= 56 && raw[at + 6] <= 56;                 // within 3.5 pixels of the left
+        bool right = raw[at + 3] >= 345 * 16 && raw[at + 5] >= 345 * 16;    // or of the right
+        if (!left && !right)
+            return false;
+        for (uint other = 0; other < raw.length(); other += 7)
+        {
+            // Beside it for at least half its height: a wide shape meeting one end of a long sliver does not count.
+            int shared = int(raw[at + 2] < raw[other + 2] ? raw[at + 2] : raw[other + 2])
+                         - int(raw[at + 1] > raw[other + 1] ? raw[at + 1] : raw[other + 1]);
+            if (other == at || shared * 2 < int(raw[at + 2] - raw[at + 1]))
+                continue;
+            if (left && raw[other + 3] <= raw[at + 4] + 8 && raw[other + 4] > 56)
+                return false;
+            if (right && raw[other + 4] + 8 >= raw[at + 3] && raw[other + 3] < 345 * 16)
+                return false;
+        }
+        return true;
+    }
+
     // Four corners and a plane mask (1, 2 or 3) for each trapezoid of a picture.
     void decode(int index, array<Vec2> &inout corners, array<uint> &inout masks, float overlap = 0.5f)
     {
@@ -49,15 +72,24 @@ class Pictures
         reader.position = frames[index];
         uint count = reader.readU16();
         const float sx = 960.0f / 352 / 16, sy = 720.0f / 290 / 16;
+        array<uint> raw(count * 7);   // mask, top, bottom, top left, top right, bottom left, bottom right
         for (uint i = 0; i < count; i++)
         {
-            masks.insertLast(reader.readU8());
-            float top = reader.readU16() * sy;
-            uint low = reader.readU16();
+            raw[i * 7] = reader.readU8();
+            for (uint k = 1; k < 7; k++)
+                raw[i * 7 + k] = reader.readU16();
+        }
+        for (uint i = 0; i < count; i++)
+        {
+            uint at = i * 7;
+            if (hair(raw, at))
+                continue;
+            masks.insertLast(raw[at]);
+            float top = raw[at + 1] * sy;
             // What the picture's bottom edge cuts off ends a line or two short of it on the Amiga: carried past it.
-            float bottom = low >= 4600 ? 725 : low * sy;
-            float a = 160 + reader.readU16() * sx, b = 160 + reader.readU16() * sx;
-            float c = 160 + reader.readU16() * sx, d = 160 + reader.readU16() * sx;
+            float bottom = raw[at + 2] >= 4600 ? 725 : raw[at + 2] * sy;
+            float a = 160 + raw[at + 3] * sx, b = 160 + raw[at + 4] * sx;
+            float c = 160 + raw[at + 5] * sx, d = 160 + raw[at + 6] * sx;
             // Each piece is grown a little over its neighbours, or the background shows through at the joins.
             corners.insertLast(Vec2(a - overlap, top - overlap));
             corners.insertLast(Vec2(b + overlap, top - overlap));
