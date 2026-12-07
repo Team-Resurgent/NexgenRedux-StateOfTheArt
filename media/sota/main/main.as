@@ -1,4 +1,5 @@
 // The intro of Spaceballs' State of the Art (1992), drawn natively from the disk's own shape data.
+// Widescreen: the demo's 4:3 picture sits in the middle, 160 to 1120, and its backgrounds run on to the sides.
 
 const float VBLANK = 50;          // the PAL Amiga's frames a second; shapes change on every other one
 const int END = 961;              // the vblank on which the original moves on to its next part
@@ -150,8 +151,8 @@ class Main : Screen
     int endingShown = -1;
     Pictures blues;
     Packed@ bluePaths;
-    array<Texture@> blueMasks = { Assets::picture(960, 720), Assets::picture(960, 720), Assets::picture(960, 720) };
-    Texture@ both = Assets::picture(960, 720);   // where the two copies of the pattern overlap
+    array<Texture@> blueMasks = { Assets::picture(1280, 720), Assets::picture(1280, 720), Assets::picture(1280, 720) };
+    Texture@ both = Assets::picture(1280, 720);   // where the two copies of the pattern overlap
     bool themed = false;
     int card = -1;                // the title card showing, if any
     array<Vec2> corners;
@@ -382,7 +383,7 @@ class Main : Screen
         Color one = vblank < 60 ? amiga(0xFFF) : fade(0xFFF, 0x214, vblank, 60, 32);
         Color two = vblank < 579 ? background : amiga(0x214);
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        c.rect(160, 0, 960, 720, background);   // 4:3, as the Amiga showed it
+        c.rect(0, 0, 1280, 720, background);
 
         // Where both planes cover, the third colour.
         Color three = vblank < 116 ? one : vblank < 389 ? fade(0x214, 0x103, vblank, 116, 6)
@@ -406,14 +407,17 @@ class Main : Screen
         float light = card < 4 ? 1 - step / 22.0f : step / 7.0f;
         light = light < 0 ? 0 : light > 1 ? 1 : light;
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        float height = card < 4 ? 283 * 720.0f / 290 : 720;
+        float height = 720;   // the word cards are 7 lines short of the screen: drawn out so no black line is left
+        const array<uint> edges = { 0x001, 0xDFE, 0x001, 0xDFE, 0xDEF };
+        Color edge = amiga(edges[card]);
+        c.rect(0, 0, 1280, height, Color(edge.r * light, edge.g * light, edge.b * light));
         c.image(cards[card], 160, 0, 960, height, Color(light, light, light));
         // The last card pales to its own background before the picture.
         if (card == 4 && vblank >= PICTURE_AT - 30)
         {
             Color pale = amiga(0xDEF);
             pale.a = (vblank - (PICTURE_AT - 30)) / 30.0f;
-            c.rect(160, 0, 960, 720, pale);
+            c.rect(0, 0, 1280, 720, pale);
         }
     }
 
@@ -436,7 +440,7 @@ class Main : Screen
     {
         array<Vec2> uvs(points.length());
         for (uint i = 0; i < points.length(); i++)
-            uvs[i] = Vec2(((points[i].x - 160) * 352 / 960 + x) / 1024, (points[i].y * 290 / 720 + y) / 512);
+            uvs[i] = Vec2(((points[i].x - 160) * 352 / 960 + 64 + x) / 1024, (points[i].y * 290 / 720 + y) / 512);
         return uvs;
     }
 
@@ -449,7 +453,7 @@ class Main : Screen
         Color most(a.r > b.r ? a.r : b.r, a.g > b.g ? a.g : b.g, a.b > b.b ? a.b : b.b);
         array<Vec2> whole(points.length());
         for (uint i = 0; i < points.length(); i++)
-            whole[i] = Vec2((points[i].x - 160) / 960, points[i].y / 720);
+            whole[i] = Vec2(points[i].x / 1280, points[i].y / 720);
 
         c.blend = BlendNone;
         c.mesh(pattern, points, shifted(points, x, ya), Color(a.r * light, a.g * light, a.b * light), triangles);
@@ -476,11 +480,11 @@ class Main : Screen
         rise = rise < 0 ? 0 : rise > 1 ? 1 : rise;
         float light = fall < 0 ? rise : fall > 1 ? 0 : 1 - fall;
 
-        array<Vec2> stage = { Vec2(160, 0), Vec2(1120, 0), Vec2(1120, 720), Vec2(160, 720) };
+        array<Vec2> stage = { Vec2(0, 0), Vec2(1280, 0), Vec2(1280, 720), Vec2(0, 720) };
         array<uint> two = { 0, 1, 2, 0, 2, 3 };
         if (c.beginPicture(both, Color(0, 0, 0)))
         {
-            array<Vec2> all = { Vec2(0, 0), Vec2(960, 0), Vec2(960, 720), Vec2(0, 720) };
+            array<Vec2> all = { Vec2(0, 0), Vec2(1280, 0), Vec2(1280, 720), Vec2(0, 720) };
             c.mesh(pattern, all, shifted(stage, x, ya), White, two);
             c.blend = BlendMultiply;
             c.mesh(pattern, all, shifted(stage, 0, yb), White, two);
@@ -506,8 +510,8 @@ class Main : Screen
     // The pattern copies as three masks that never overlap: only the first set, only the second, and both.
     void masksOfPattern(Canvas@ c, float x, float ya, float yb)
     {
-        array<Vec2> stage = { Vec2(160, 0), Vec2(1120, 0), Vec2(1120, 720), Vec2(160, 720) };
-        array<Vec2> all = { Vec2(0, 0), Vec2(960, 0), Vec2(960, 720), Vec2(0, 720) };
+        array<Vec2> stage = { Vec2(0, 0), Vec2(1280, 0), Vec2(1280, 720), Vec2(0, 720) };
+        array<Vec2> all = { Vec2(0, 0), Vec2(1280, 0), Vec2(1280, 720), Vec2(0, 720) };
         array<uint> two = { 0, 1, 2, 0, 2, 3 };
         array<Vec2>@ a = shifted(stage, x, ya);
         array<Vec2>@ b = shifted(stage, 0, yb);
@@ -531,7 +535,7 @@ class Main : Screen
         Color base = amiga(colours[0]);
         for (uint i = 0; i < points.length(); i++)
         {
-            whole[i] = Vec2((points[i].x - 160) / 960, points[i].y / 720);
+            whole[i] = Vec2(points[i].x / 1280, points[i].y / 720);
             flat[i] = base;
         }
         c.blend = BlendNone;
@@ -574,7 +578,7 @@ class Main : Screen
                 palette[i] = (0x1000 - palette[i]) & 0xFFF;
         }
 
-        array<Vec2> stage = { Vec2(160, 0), Vec2(1120, 0), Vec2(1120, 720), Vec2(160, 720) };
+        array<Vec2> stage = { Vec2(0, 0), Vec2(1280, 0), Vec2(1280, 720), Vec2(0, 720) };
         array<uint> two = { 0, 1, 2, 0, 2, 3 };
         array<uint> behind = { palette[0], palette[2], palette[4], palette[6] };
         four(c, stage, two, behind);
@@ -613,15 +617,16 @@ class Main : Screen
         uint palette = steps.readU8();
 
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        c.rect(160, 0, 960, 720, amiga(palette == 0 ? 0x000 : 0xEFF));
+        c.rect(0, 0, 1280, 720, amiga(palette == 0 ? 0x000 : 0xEFF));
         const float sx = 960.0f / 352, sy = 720.0f / 290;
         for (uint i = 0; i < 3; i++)
         {
             float left = 160 + 64 * sx, top = (68 + 46 * i) * sy;
             array<Vec2> quad = { Vec2(left, top), Vec2(left + 224 * sx, top), Vec2(left + 224 * sx, top + 46 * sy),
                                  Vec2(left, top + 46 * sy) };
-            float u = palette * 0.5f, v = row[i] / 21.0f;
-            array<Vec2> uvs = { Vec2(u, v), Vec2(u + 0.5f, v), Vec2(u + 0.5f, v + 1 / 21.0f), Vec2(u, v + 1 / 21.0f) };
+            // Half a texel in, or the other palette's half of the picture bleeds into the edge as a line.
+            float u = palette * 0.5f + 0.5f / 448, v = row[i] / 21.0f;
+            array<Vec2> uvs = { Vec2(u, v), Vec2(u + 0.5f - 1.0f / 448, v), Vec2(u + 0.5f - 1.0f / 448, v + 1 / 21.0f), Vec2(u, v + 1 / 21.0f) };
             array<uint> triangles = { 0, 1, 2, 0, 2, 3 };
             c.mesh(strips, quad, uvs, White, triangles);
         }
@@ -642,7 +647,7 @@ class Main : Screen
         bool inverted = flags.readU8() != 0;
 
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        c.rect(160, 0, 960, 720, amiga(inverted ? echoColours[0] ^ 0xFFF : echoColours[0]));
+        c.rect(0, 0, 1280, 720, amiga(inverted ? echoColours[0] ^ 0xFFF : echoColours[0]));
         fill(c, echoCorners, echoMasks, echoColours, inverted ? 0xFFF : 0);
     }
 
@@ -667,8 +672,12 @@ class Main : Screen
 
         const float wide = 960.0f / 15, high = 720.0f / 17;
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        for (uint i = 0; i < cells; i++)
-            c.rect(160 + (i % 15) * wide, (i / 15) * high, wide, high, behind[i]);
+        for (int row = 0; row < 17; row++)
+            for (int column = -3; column < 18; column++)
+            {
+                int from = column < 0 ? -1 - column : column > 14 ? 29 - column : column;
+                c.rect(160 + column * wide, row * high, wide, high, behind[row * 15 + from]);
+            }
 
         for (uint i = 0; i < gridMasks.length(); i++)
         {
@@ -766,11 +775,11 @@ class Main : Screen
         // Switched off, the screen is all the first colour.
         if (!on)
         {
-            c.rect(160, 0, 960, 720, amiga(palette[0]));
+            c.rect(0, 0, 1280, 720, amiga(palette[0]));
             return;
         }
 
-        array<Vec2> stage = { Vec2(160, 0), Vec2(1120, 0), Vec2(1120, 720), Vec2(160, 720) };
+        array<Vec2> stage = { Vec2(0, 0), Vec2(1280, 0), Vec2(1280, 720), Vec2(0, 720) };
         array<uint> two = { 0, 1, 2, 0, 2, 3 };
         array<uint> behind = { palette[0], palette[2], palette[4], palette[6] };
         four(c, stage, two, behind);
@@ -786,7 +795,7 @@ class Main : Screen
         if (triangles.length() > 0)
             four(c, endingCorners, triangles, inside);
         // The window is ten lines short of the other parts'.
-        c.rect(160, 720 * 280.0f / 290, 960, 720 * 10.0f / 290, amiga(palette[0]));
+        c.rect(0, 720 * 280.0f / 290, 1280, 720 * 10.0f / 290, amiga(palette[0]));
     }
 
     float endingPath(uint at) { endingPaths.position = at; return endingPaths.readU16(); }
@@ -796,9 +805,10 @@ class Main : Screen
     {
         float arrived = (vblank - ENDING_END) / 14.0f;
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        c.rect(0, 0, 1280, 720, Color(1, 1, 1));
         c.image(closing, 160, 0, 960, 720 * 280.0f / 290);
         if (arrived < 1)
-            c.rect(160, 0, 960, 720 * 280.0f / 290, Color(1, 1, 1, 1 - arrived));
+            c.rect(0, 0, 1280, 720, Color(1, 1, 1, 1 - arrived));
     }
 
     void drawFinale(Canvas@ c)
@@ -814,7 +824,7 @@ class Main : Screen
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
         finaleColours.position = tick * 290 * 2;
         for (uint y = 0; y < 290; y++)
-            c.rect(160, y * 720.0f / 290, 960, 720.0f / 290, amiga(finaleColours.readU16()));
+            c.rect(0, y * 720.0f / 290, 1280, 720.0f / 290, amiga(finaleColours.readU16()));
 
         // The other bitplanes show the same drawing a pixel right, a line up and both: all black.
         array<uint> black = { 0, 0 };
@@ -840,10 +850,9 @@ class Main : Screen
             // The pattern picture is 1 where the bit is clear and a half where it is set. The set colour is the
             // lighter of the two, so start above it and take the picture away.
             Color set = amiga(blend(0x502, 0xFFF, k, 11)), clear = amiga(blend(0x201, 0xFFF, k, 11));
-            c.rect(160, 0, 960, 720, Color(2 * set.r - clear.r, 2 * set.g - clear.g, 2 * set.b - clear.b));
+            c.rect(0, 0, 1280, 720, Color(2 * set.r - clear.r, 2 * set.g - clear.g, 2 * set.b - clear.b));
             c.blend = BlendSubtract;
-            c.image(shade, 160, 0, 960, 720, Color(2 * (set.r - clear.r), 2 * (set.g - clear.g),
-                                                   2 * (set.b - clear.b)));
+            spread(c, shade, Color(2 * (set.r - clear.r), 2 * (set.g - clear.g), 2 * (set.b - clear.b)));
             c.blend = BlendAlpha;
             return;
         }
@@ -882,7 +891,7 @@ class Main : Screen
                        : v <= 568 ? blend(0xFFF, three, v - 559, 9) : three;
         }
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        c.rect(160, 0, 960, 720, amiga(palette[0]));
+        c.rect(0, 0, 1280, 720, amiga(palette[0]));
         // The bitplanes are switched on at the third picture.
         if (tick >= 2)
             fill(c, mirrorCorners, mirrorMasks, palette, 0);
@@ -944,11 +953,24 @@ class Main : Screen
                    const array<uint> &in palette, Texture@ shade)
     {
         c.rect(0, 0, 1280, 720, Color(0, 0, 0));
-        c.rect(160, 0, 960, 720, amiga(palette[0]));
+        c.rect(0, 0, 1280, 720, amiga(palette[0]));
         fill(c, points, which, palette, 0);
         c.blend = BlendMultiply;
-        c.image(shade, 160, 0, 960, 720);
+        spread(c, shade, White);
         c.blend = BlendAlpha;
+    }
+
+    // A pattern over the middle of the screen, and mirrored at each side of it.
+    void spread(Canvas@ c, Texture@ texture, const Color &in tint)
+    {
+        const array<float> at = { 0, 160, 1120, 1280 }, from = { 1.0f / 6, 0, 1, 5.0f / 6 };
+        array<uint> two = { 0, 1, 2, 0, 2, 3 };
+        for (uint i = 0; i < 3; i++)
+        {
+            array<Vec2> points = { Vec2(at[i], 0), Vec2(at[i + 1], 0), Vec2(at[i + 1], 720), Vec2(at[i], 720) };
+            array<Vec2> uvs = { Vec2(from[i], 0), Vec2(from[i + 1], 0), Vec2(from[i + 1], 1), Vec2(from[i], 1) };
+            c.mesh(texture, points, uvs, tint, two);
+        }
     }
 
     void drawBrite(Canvas@ c)

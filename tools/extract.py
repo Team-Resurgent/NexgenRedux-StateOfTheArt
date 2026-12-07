@@ -1,4 +1,5 @@
 """Makes everything the player reads out of the disk image: python tools/extract.py"""
+import math
 import struct
 import wave
 import zlib
@@ -113,7 +114,19 @@ save("intro.bin", shapes.intro(disk[0x3FEBC - 0x3EC00:2 * TRACK], tracks(2, 3), 
 stills, code = tracks(18, 3), tracks(21, 1)
 colours = [0x001, 0xDFE, 0xBDC, 0x9BA, 0x798, 0x254, 0x032, 0x576]
 for number, start in enumerate((0, 0x14C8, 0x1FC8, 0x220C), 1):
-    png(f"card{number}.png", 352, 283, pixels(unpack(stills[start:]), 3, 352, 283), rgb(colours))
+    card = bytearray(pixels(unpack(stills[start:]), 3, 352, 283))
+    if number == 2:
+        # The disk's O and F leave a sliver of background between them: close it wherever it is under 5 pixels.
+        for y in range(283):
+            row, right = y * 352, 207
+            while right > 195 and card[row + right] == 0:
+                right -= 1
+            left = right
+            while left > 195 and card[row + left] != 0:
+                left -= 1
+            if right >= 203 and right - left <= 5:
+                card[row + left + 1:row + right + 1] = bytes(right - left)
+    png(f"card{number}.png", 352, 283, card, rgb(colours))
 png("card5.png", 352, 290, pixels(unpack(code[0x996:]), 1, 352, 290), rgb([0x000, 0xDEF]))
 
 # The picture after them is hi-res: 640x256, 4 planes.
@@ -138,11 +151,23 @@ frames = [shapes.placed(part[start:], at) for start in (0x4080, 0x4230) for at i
 save("dance.bin", shapes.pack([[(1, points) for _, points in picture] for picture in frames]))
 save("paths.bin", part[0x80E0:0x8882])
 
-# Its pattern: 640x512, one bitplane, padded to 1024 wide, white where set.
+# Its pattern: 640x512, one bitplane, white where set, in a 1024 wide picture.
 pattern = unpack(part)
-png("pattern.png", 1024, 512,
-    bytearray((pattern[y * 80 + x // 8] >> (7 - x % 8)) & 1 if x < 640 else 0 for y in range(512) for x in range(1024)),
-    bytes([0, 0, 0, 255, 255, 255]))
+# Widescreen needs more of it at the sides than the disk has. It is rings about (320, 256), so each distance from
+# there takes whichever value most of the disk's pixels at that distance have.
+bits = [[(pattern[y * 80 + x // 8] >> (7 - x % 8)) & 1 for x in range(640)] for y in range(512)]
+rings = {}
+for y in range(512):
+    for x in range(640):
+        distance = int(2 * math.hypot(x - 319.5, y - 255.5))
+        rings[distance] = rings.get(distance, 0) + (1 if bits[y][x] else -1)
+wide = bytearray(1024 * 512)
+for y in range(512):
+    for u in range(768):
+        x = u - 64
+        wide[y * 1024 + u] = (bits[y][x] if 0 <= x < 640
+                              else int(rings.get(int(2 * math.hypot(x - 319.5, y - 255.5)), 0) > 0))
+png("pattern.png", 1024, 512, wide, bytes([0, 0, 0, 255, 255, 255]))
 
 # The main soundtrack sits behind its replay code; its last samples load later, from track 60.
 module = disk[24 * TRACK + 0x1226:66 * TRACK]
