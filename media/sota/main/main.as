@@ -123,7 +123,7 @@ class Main : Screen
     Sound@ hit = Assets::sound("asset:hit.wav");
     Texture@ picture = Assets::texture("asset:picture_hd.png");
     Pictures dancers;
-    Texture@ pattern = Assets::texture("asset:pattern.png");
+    Texture@ pattern = Assets::texture("asset:pattern_hd.png");
     Sound@ theme = Assets::sound("asset:main.ogg");
     Packed@ paths;
     Texture@ strips = Assets::texture("asset:strips_hd.png");
