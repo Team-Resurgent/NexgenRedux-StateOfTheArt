@@ -29,6 +29,17 @@ class Pictures
 {
     Packed@ reader;
     array<uint> frames;
+    bool widened = true;   // out to the sides of a wide screen, as wide() does it
+
+    // Where a point across the 4:3 picture goes on the whole screen. The middle keeps its shape, and it is stretched
+    // more and more outwards, so that whatever the picture's sides cut off runs off the screen instead.
+    float wide(float x)
+    {
+        if (!widened)
+            return x;
+        float u = (x - 640) / 474;   // some drawings stop a couple of pixels short of the right side
+        return 640 + 640 * u * (0.74f + 0.26f * u * u);
+    }
 
     void load(const string &in name)
     {
@@ -87,8 +98,8 @@ class Pictures
             masks.insertLast(raw[at]);
             float top = raw[at + 1] * sy;
             float bottom = raw[at + 2] * sy;
-            float a = 160 + raw[at + 3] * sx, b = 160 + raw[at + 4] * sx;
-            float c = 160 + raw[at + 5] * sx, d = 160 + raw[at + 6] * sx;
+            float a = wide(160 + raw[at + 3] * sx), b = wide(160 + raw[at + 4] * sx);
+            float c = wide(160 + raw[at + 5] * sx), d = wide(160 + raw[at + 6] * sx);
             // Each piece is grown a little over its neighbours, or the background shows through at the joins.
             corners.insertLast(Vec2(a - overlap, top - overlap));
             corners.insertLast(Vec2(b + overlap, top - overlap));
@@ -216,6 +227,7 @@ class Main : Screen
         for (uint i = 0; i < 32; i++)
             fireColours.insertLast(firePalette.readU16());
         mirrors.load("asset:mirror.bin");
+        mirrors.widened = false;   // stretched its own way, evenly
         Packed mirrorPalette(Assets::read("asset:mirror.pal"));
         mirrorPalette.bigEndian = true;
         for (uint i = 0; i < 48; i++)
@@ -741,17 +753,18 @@ class Main : Screen
                 float a = (y - top) / (bottom - top), b = (next - top) / (bottom - top);
                 float l0 = quad[0].x + (quad[3].x - quad[0].x) * a, r0 = quad[1].x + (quad[2].x - quad[1].x) * a;
                 float l1 = quad[0].x + (quad[3].x - quad[0].x) * b, r1 = quad[1].x + (quad[2].x - quad[1].x) * b;
-                int first = int(((l0 < l1 ? l0 : l1) - 160) / wide);
+                int first = int(((l0 < l1 ? l0 : l1) - 160) / wide + 3) - 3;
                 int last = int(((r0 > r1 ? r0 : r1) - 160) / wide);
                 for (int column = first; column <= last; column++)
                 {
-                    if (column < 0 || column > 14 || row < 0 || row > 16)
+                    if (column < -3 || column > 17 || row < 0 || row > 16)
                         continue;
+                    int cell = column < 0 ? -1 - column : column > 14 ? 29 - column : column;
                     float x0 = 160 + column * wide, x1 = x0 + wide;
                     array<Vec2> piece = { Vec2(within(l0, x0, x1), y), Vec2(within(r0, x0, x1), y),
                                           Vec2(within(r1, x0, x1), next), Vec2(within(l1, x0, x1), next) };
                     array<uint> two = { 0, 1, 2, 0, 2, 3 };
-                    c.mesh(null, piece, piece, inside[row * 15 + column], two);
+                    c.mesh(null, piece, piece, inside[row * 15 + cell], two);
                 }
                 y = next;
             }
