@@ -1,7 +1,7 @@
 name: Build
 
-# Builds the demo for Windows and the original Xbox, with the engine from NexgenRedux. A push to main puts both in the
-# rolling "latest" release.
+# Builds the demo for every platform the engine releases for, with the engine from NexgenRedux. A push to main puts them
+# all in the rolling "latest" release.
 
 on:
   push:
@@ -19,9 +19,19 @@ env:
   ENGINE_REF: "1.0.5"
 
 jobs:
-  windows:
-    name: windows-x64
-    runs-on: windows-latest
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest }
+          - { name: windows-arm64, os: windows-11-arm }
+          - { name: linux-x64, os: ubuntu-22.04, options: "'-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc'" }
+          - { name: macos-arm64, os: macos-latest }
+          - { name: macos-x64, os: macos-15-intel }
+
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
@@ -39,37 +49,54 @@ jobs:
 
     # The engine wants a showcase folder in its media; the demo has none, so an empty one goes in a copy.
     - name: Gather the engine and the media
+      shell: bash
       run: |
         git -C nexgen submodule update --init --depth 1 engine/third_party
         cp -r demo/media media
         mkdir media/showcase
 
+    - name: Install X11 and OpenGL headers
+      if: runner.os == 'Linux'
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev libgl-dev
+
     - name: Build
       run: |
-        cmake -S nexgen/engine -B build "-DNX_MEDIA=$(cygpath -m "$PWD/media")"
+        media="$PWD/media"
+        if [ "$RUNNER_OS" = Windows ]; then media="$(cygpath -m "$media")"; fi
+        cmake -S nexgen/engine -B build -DCMAKE_BUILD_TYPE=Release "-DNX_MEDIA=$media" ${{ matrix.options }}
         cmake --build build --config Release --target showcase --parallel 4
 
-    - name: Package
+    # Packaged, then run with no window or GPU: the script has to compile and run.
+    - name: Package and try it
       run: |
-        package=dist/StateOfTheArt-windows-x64
-        mkdir -p "$package"
-        cp -r build/showcase/Release/nexgen.exe build/showcase/Release/media "$package/"
-        test -f "$package/media/sota/main/main.as"
-
-    # With no window or GPU: the script has to compile and run.
-    - name: Try it
-      run: |
-        dist/StateOfTheArt-windows-x64/nexgen.exe --null --frames 60 2>&1 | tee run.log
+        package="StateOfTheArt-${{ matrix.name }}"
+        mkdir -p "dist/$package"
+        case "$RUNNER_OS" in
+          Windows) cp -r build/showcase/Release/nexgen.exe build/showcase/Release/media "dist/$package/"
+                   program="dist/$package/nexgen.exe" ;;
+          Linux)   cp -r build/showcase/nexgen build/showcase/media "dist/$package/"
+                   program="dist/$package/nexgen" ;;
+          macOS)   app="dist/$package/State of the Art.app"
+                   cp -R build/showcase/nexgen.app "$app"
+                   codesign --force --deep --sign - "$app"
+                   program="$app/Contents/MacOS/nexgen" ;;
+        esac
+        "$program" --null --frames 60 2>&1 | tee run.log
         grep -q "EXIT OK" run.log
         ! grep -q "\[error\]" run.log
-
-    - name: Zip
-      run: cd dist && 7z a -bso0 StateOfTheArt-windows-x64.zip StateOfTheArt-windows-x64
+        cd dist
+        case "$RUNNER_OS" in
+          Windows) 7z a -bso0 "$package.zip" "$package" ;;
+          Linux)   tar czf "$package.tar.gz" "$package" ;;
+          macOS)   ditto -c -k --keepParent "$package" "$package.zip" ;;
+        esac
 
     - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
       with:
-        name: StateOfTheArt-windows-x64
-        path: dist/*.zip
+        name: StateOfTheArt-${{ matrix.name }}
+        path: |
+          dist/*.zip
+          dist/*.tar.gz
         if-no-files-found: error
 
   xboxog:
@@ -140,9 +167,181 @@ jobs:
           dist/*.iso
         if-no-files-found: error
 
+  uwp:
+    name: uwp-x64
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        path: demo
+
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        repository: Team-Resurgent/NexgenRedux
+        ref: ${{ env.ENGINE_REF }}
+        path: nexgen
+
+    # The engine wants a showcase folder in its media; the demo has none, so an empty one goes in a copy.
+    - name: Gather the engine and the media
+      shell: bash
+      run: |
+        git -C nexgen submodule update --init --depth 1 engine/third_party
+        cp -r demo/media media
+        mkdir media/showcase
+
+    - name: Build
+      working-directory: nexgen/engine
+      run: |
+        $media = (Resolve-Path ..\..\media).Path.Replace('\', '/')
+        cmake --preset uwp "-DNX_MEDIA=$media"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build --preset uwp --target showcase --parallel 4
+
+    # Windows installs only signed packages. The certificate is made for this build and shipped with it.
+    - name: Sign and package
+      run: |
+        $package = 'StateOfTheArt-uwp-x64'
+        $built = Get-ChildItem nexgen/engine/build/uwp/AppPackages -Recurse -Include *.msix, *.appx | Where-Object { $_.FullName -notmatch 'Dependencies' } | Select-Object -First 1
+        if (-not $built) { throw 'no app package was built' }
+        New-Item -ItemType Directory -Force "dist/$package" | Out-Null
+        Copy-Item "$($built.Directory.FullName)/*" "dist/$package" -Recurse
+        $msix = Get-ChildItem "dist/$package" -File | Where-Object { $_.Extension -in '.msix', '.appx' } | Select-Object -First 1
+        $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=TeamResurgent' -KeyUsage DigitalSignature -FriendlyName 'State of the Art' -CertStoreLocation Cert:/CurrentUser/My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+        Export-Certificate -Cert $cert -FilePath ($msix.FullName -replace '[.][^.]+$', '.cer') | Out-Null
+        $sdk = Get-ChildItem 'C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/signtool.exe' | Sort-Object FullName | Select-Object -Last 1
+        & $sdk.FullName sign /fd SHA256 /sha1 $cert.Thumbprint $msix.FullName
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        & (Join-Path $sdk.DirectoryName 'makeappx.exe') unpack /p $msix.FullName /d unpacked /o | Out-Null
+        if (-not (Test-Path unpacked/media/sota/main/main.as)) { throw 'the demo is not in the package' }
+        Compress-Archive "dist/$package" "dist/$package.zip"
+
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
+      with:
+        name: StateOfTheArt-uwp-x64
+        path: dist/*.zip
+        if-no-files-found: error
+
+  # The engine's own package name and label are changed, so that the demo installs beside Nexgen rather than over it.
+  android:
+    name: android-arm64
+    runs-on: ubuntu-latest
+    env:
+      NDK: 27.2.12479018
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        path: demo
+
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        repository: Team-Resurgent/NexgenRedux
+        ref: ${{ env.ENGINE_REF }}
+        path: nexgen
+
+    # The engine wants a showcase folder in its media; the demo has none, so an empty one goes in a copy.
+    - name: Gather the engine and the media
+      shell: bash
+      run: |
+        git -C nexgen submodule update --init --depth 1 engine/third_party
+        cp -r demo/media media
+        mkdir media/showcase
+
+    - name: Install Ninja and the NDK
+      run: |
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+        sdk="$RUNNER_TEMP/android-sdk"
+        sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        yes | "$sdkmanager" --sdk_root="$sdk" --licenses > /dev/null || true
+        "$sdkmanager" --sdk_root="$sdk" --install "ndk;$NDK" > /dev/null
+
+    - name: Build
+      working-directory: nexgen/engine
+      run: |
+        export ANDROID_NDK_HOME="$RUNNER_TEMP/android-sdk/ndk/$NDK"
+        cmake --preset android "-DNX_MEDIA=$GITHUB_WORKSPACE/media"
+        cmake --build --preset android --parallel 4 --target showcase
+
+    # With an ANDROID_KEYSTORE secret (base64; passwords "android", alias androiddebugkey) a new package installs over
+    # the one before; without it each build is signed with a key of its own, and the old one has to be removed first.
+    - name: Package
+      env:
+        ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      run: |
+        manifest=nexgen/engine/platform/android/AndroidManifest.xml
+        sed -i 's/package="com.teamresurgent.nexgen"/package="com.teamresurgent.stateoftheart"/; s/android:label="Nexgen"/android:label="State of the Art"/g' "$manifest"
+        grep -q com.teamresurgent.stateoftheart "$manifest"
+        mkdir -p dist
+        key=()
+        if [ -n "$ANDROID_KEYSTORE" ]; then
+          printf %s "$ANDROID_KEYSTORE" | tr -d ' \r\n\t' | base64 -d > "$RUNNER_TEMP/demo.keystore"
+          key=(--keystore "$RUNNER_TEMP/demo.keystore")
+        fi
+        python3 nexgen/engine/tools/make_apk.py nexgen/engine/build/android/libnexgen.so media dist/StateOfTheArt-android-arm64.apk "${key[@]}"
+        unzip -l dist/StateOfTheArt-android-arm64.apk | grep -q assets/media/sota/main/main.as
+
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
+      with:
+        name: StateOfTheArt-android-arm64
+        path: dist/*.apk
+        if-no-files-found: error
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    env:
+      EMSCRIPTEN: 7.0.1
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        path: demo
+
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        repository: Team-Resurgent/NexgenRedux
+        ref: ${{ env.ENGINE_REF }}
+        path: nexgen
+
+    # The engine wants a showcase folder in its media; the demo has none, so an empty one goes in a copy.
+    - name: Gather the engine and the media
+      shell: bash
+      run: |
+        git -C nexgen submodule update --init --depth 1 engine/third_party
+        cp -r demo/media media
+        mkdir media/showcase
+
+    - name: Install Ninja and Emscripten
+      run: |
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+        git clone --depth 1 --branch "$EMSCRIPTEN" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+        "$RUNNER_TEMP/emsdk/emsdk" install "$EMSCRIPTEN"
+        "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSCRIPTEN"
+
+    - name: Build
+      working-directory: nexgen/engine
+      run: |
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        cmake --preset web "-DNX_MEDIA=$GITHUB_WORKSPACE/media"
+        cmake --build --preset web --parallel 4 --target showcase
+
+    - name: Package
+      run: |
+        mkdir -p dist/StateOfTheArt-web
+        cp nexgen/engine/build/web/showcase/nexgen.{html,js,wasm,data} dist/StateOfTheArt-web/
+        test "$(stat -c %s dist/StateOfTheArt-web/nexgen.data)" -gt 1000000
+        cd dist && zip -qr StateOfTheArt-web.zip StateOfTheArt-web
+
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
+      with:
+        name: StateOfTheArt-web
+        path: dist/*.zip
+        if-no-files-found: error
+
   release:
     name: Release
-    needs: [ windows, xboxog ]
+    needs: [ desktop, xboxog, uwp, android, web ]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     # Never cancelled once it has started: a newer push's release waits for it to finish.
     concurrency:
@@ -169,9 +368,13 @@ jobs:
 
         | Download | What to do |
         |---|---|
-        | `StateOfTheArt-windows-x64.zip` | Unzip and run `nexgen.exe` |
-        | `StateOfTheArt-xbox-og.zip` | Original Xbox: copy the folder to the console and run `default.xbe` |
-        | `StateOfTheArt-xbox-og.iso` | For xemu or an ODE |
+        | `windows-x64`, `windows-arm64` | Unzip and run `nexgen.exe` |
+        | `linux-x64` | Unpack and run `./nexgen` |
+        | `macos-arm64`, `macos-x64` | Unzip and open the app. It is not notarised: the first time, right-click it and choose Open |
+        | `uwp-x64` | Xbox One, Xbox Series or Windows, in Developer Mode: install the `.cer` and then the package, or upload the package in the Xbox Device Portal |
+        | `android-arm64` | An arm64 phone or tablet with Vulkan 1.1: allow installing unknown apps and open the `.apk` |
+        | `web` | Serve the folder from a web server (`python3 -m http.server` will do) and open `nexgen.html` |
+        | `xbox-og` | Original Xbox: copy the folder to the console and run `default.xbe`, or run the `.iso` in xemu or from an ODE |
 
         **Flashing images:** like the original, the ending strobes quickly for about 20 seconds.
 
