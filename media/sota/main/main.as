@@ -16,6 +16,7 @@ const int STRIPS2_END = BRITE_END + 143; // the rows of pictures again
 const int BLUE_END = STRIPS2_END + 848;  // the dancer in changing colours; length estimated
 const int BROWN_END = BLUE_END + 715;    // the half-brite echoes again
 const int FIRE_END = BROWN_END + 1618;   // and a third time, longer
+const int MIRROR_END = FIRE_END + 816;   // layered shapes, between white flashes
 const int MUSIC_AT = 110;         // estimated: the original starts it once its tracks have loaded
 
 // The intro's pictures, already cut into trapezoids by tools/shapes.py.
@@ -120,6 +121,11 @@ class Main : Screen
     array<Vec2> fireCorners;
     array<uint> fireMasks;
     int fireShown = -1;
+    Pictures mirrors;
+    array<uint> mirrorColours;
+    array<Vec2> mirrorCorners;
+    array<uint> mirrorMasks;
+    int mirrorShown = -1;
     Pictures blues;
     Packed@ bluePaths;
     array<Texture@> blueMasks = { Assets::picture(960, 720), Assets::picture(960, 720), Assets::picture(960, 720) };
@@ -152,6 +158,11 @@ class Main : Screen
         firePalette.bigEndian = true;
         for (uint i = 0; i < 32; i++)
             fireColours.insertLast(firePalette.readU16());
+        mirrors.load("asset:mirror.bin");
+        Packed mirrorPalette(Assets::read("asset:mirror.pal"));
+        mirrorPalette.bigEndian = true;
+        for (uint i = 0; i < 48; i++)
+            mirrorColours.insertLast(mirrorPalette.readU16());
         blues.load("asset:blue.bin");
         @bluePaths = Packed(Assets::read("asset:blue.paths"));
         bluePaths.bigEndian = true;
@@ -181,8 +192,9 @@ class Main : Screen
             playing = true;
         }
         // Past what is ported: start again.
-        if (vblank >= FIRE_END)
+        if (vblank >= MIRROR_END)
         {
+            mirrorShown = -1;
             fireShown = -1;
             brownShown = -1;
             voice.stop(0);
@@ -246,6 +258,11 @@ class Main : Screen
     void draw(Canvas@ c)
     {
         c.design(1280, 720);
+        if (vblank >= FIRE_END)
+        {
+            drawMirror(c);
+            return;
+        }
         if (vblank >= BROWN_END)
         {
             drawFire(c);
@@ -663,6 +680,48 @@ class Main : Screen
             }
             c.mesh(null, points, points, White, triangles, colors);
         }
+    }
+
+    void drawMirror(Canvas@ c)
+    {
+        int since = vblank - FIRE_END;
+        int tick = since / 2;
+        if (tick >= int(mirrors.frames.length()))
+            tick = mirrors.frames.length() - 1;
+        if (tick != mirrorShown)
+        {
+            mirrors.decode(tick, mirrorCorners, mirrorMasks);
+            mirrorShown = tick;
+        }
+        // White from black, then into the first colours; later by way of white into the second and the third.
+        array<uint> palette(16);
+        int v = since + 1;
+        for (uint i = 0; i < 16; i++)
+        {
+            uint one = mirrorColours[i], two = mirrorColours[16 + i], three = mirrorColours[32 + i];
+            palette[i] = v <= 10 ? blend(0x000, 0xFFF, v - 1, 10) : v <= 21 ? blend(0xFFF, one, v - 11, 10)
+                       : v < 281 ? one : v <= 291 ? blend(one, 0xFFF, v - 281, 10)
+                       : v <= 301 ? blend(0xFFF, two, v - 292, 9) : v < 548 ? two
+                       : v <= 558 ? blend(two, 0xFFF, v - 548, 10)
+                       : v <= 568 ? blend(0xFFF, three, v - 559, 9) : three;
+        }
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        c.rect(160, 0, 960, 720, amiga(palette[0]));
+        // The bitplanes are switched on at the third picture.
+        if (tick >= 2)
+            fill(c, mirrorCorners, mirrorMasks, palette, 0);
+    }
+
+    // `k` of `of` steps from one Amiga colour to another.
+    uint blend(uint from, uint to, int k, int of)
+    {
+        uint colour = 0;
+        for (uint shift = 0; shift <= 8; shift += 4)
+        {
+            int a = (from >> shift) & 15, b = (to >> shift) & 15;
+            colour |= uint(a + (b - a) * (k > of ? of : k) / of) << shift;
+        }
+        return colour;
     }
 
     void drawFire(Canvas@ c)

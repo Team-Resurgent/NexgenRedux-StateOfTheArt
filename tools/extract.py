@@ -7,6 +7,7 @@ from pathlib import Path
 import brite
 import echo
 import grid
+import mirror
 import shapes
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -115,7 +116,9 @@ png("card5.png", 352, 290, pixels(unpack(code[0x996:]), 1, 352, 290), rgb([0x000
 
 # The picture after them is hi-res: 640x256, 4 planes.
 colours = [0x000, 0xDAA, 0xB67, 0x935, 0x512, 0x767, 0xCFF, 0xBDE, 0x9BC, 0x699, 0x477, 0x365, 0x043, 0x032, 0x021, 0x254]
-png("picture.png", 640, 256, pixels(unpack(tracks(66, 4)), 4, 640, 256), rgb(colours))
+# Its pixels are twice as tall as wide, so each row is written twice.
+rows = pixels(unpack(tracks(66, 4)), 4, 640, 256)
+png("picture.png", 640, 512, b"".join(rows[y * 640:(y + 1) * 640] * 2 for y in range(256)), rgb(colours))
 
 # The cards' drum hit: signed 8-bit at the Amiga period 523, cut off where the original stops it.
 rate = 3546895 // 523
@@ -263,3 +266,8 @@ pictures, flags = brite.last_convert(code)
 save("fire.bin", shapes.pack(pictures))
 save("fire.flags", flags)
 save("fire.pal", struct.pack(">32H", *brite.last_palette(code)))
+
+# The layered shapes.
+code = tracks(134, 5)
+save("mirror.bin", shapes.pack(mirror.convert(code)))
+save("mirror.pal", struct.pack(">48H", *mirror.palettes(code)))
