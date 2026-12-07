@@ -21,7 +21,9 @@ A work in progress, with every part now ported: the intro, title cards, producti
 data by a [Nexgen Redux](https://github.com/Team-Resurgent/NexgenRedux) screen. The demo, its artwork and its music
 belong to its authors.
 
-Run `nexgen.exe` (Windows). The script is `media/sota/main/main.as`.
+**Download:** the [latest build](https://github.com/Team-Resurgent/NexgenRedux-StateOfTheArt/releases/latest) has Windows and original Xbox versions. On Windows, unzip and run `nexgen.exe`.
+
+The script is `media/sota/main/main.as`. To run it from a clone, put a `nexgen.exe` built from [Nexgen Redux](https://github.com/Team-Resurgent/NexgenRedux) in this folder.
 
 `tools/extract.py` remakes the files in `media/sota/main/asset` from `disk/Stateart.adf`; it needs ffmpeg.
 

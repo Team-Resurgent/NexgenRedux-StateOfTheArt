@@ -1,0 +1,187 @@
+name: Build
+
+# Builds the demo for Windows and the original Xbox, with the engine from NexgenRedux. A push to main puts both in the
+# rolling "latest" release.
+
+on:
+  push:
+    branches: [ "main" ]
+    paths-ignore: [ "README.md", "docs/**" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The branch, tag or commit of NexgenRedux to build with. The demo needs 3b15ea2 or later.
+  ENGINE_REF: "1.0.5"
+
+jobs:
+  windows:
+    name: windows-x64
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        path: demo
+
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        repository: Team-Resurgent/NexgenRedux
+        ref: ${{ env.ENGINE_REF }}
+        path: nexgen
+
+    # The engine wants a showcase folder in its media; the demo has none, so an empty one goes in a copy.
+    - name: Gather the engine and the media
+      run: |
+        git -C nexgen submodule update --init --depth 1 engine/third_party
+        cp -r demo/media media
+        mkdir media/showcase
+
+    - name: Build
+      run: |
+        cmake -S nexgen/engine -B build "-DNX_MEDIA=$(cygpath -m "$PWD/media")"
+        cmake --build build --config Release --target showcase --parallel 4
+
+    - name: Package
+      run: |
+        package=dist/StateOfTheArt-windows-x64
+        mkdir -p "$package"
+        cp -r build/showcase/Release/nexgen.exe build/showcase/Release/media "$package/"
+        test -f "$package/media/sota/main/main.as"
+
+    # With no window or GPU: the script has to compile and run.
+    - name: Try it
+      run: |
+        dist/StateOfTheArt-windows-x64/nexgen.exe --null --frames 60 2>&1 | tee run.log
+        grep -q "EXIT OK" run.log
+        ! grep -q "\[error\]" run.log
+
+    - name: Zip
+      run: cd dist && 7z a -bso0 StateOfTheArt-windows-x64.zip StateOfTheArt-windows-x64
+
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
+      with:
+        name: StateOfTheArt-windows-x64
+        path: dist/*.zip
+        if-no-files-found: error
+
+  xboxog:
+    name: xbox-og
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        path: demo
+
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      with:
+        repository: Team-Resurgent/NexgenRedux
+        ref: ${{ env.ENGINE_REF }}
+        path: nexgen
+
+    - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1   # v5.4.0
+      with:
+        dotnet-version: 8.0.x
+
+    - name: Gather the engine and the media
+      shell: bash
+      run: |
+        git -C nexgen submodule update --init --depth 1 engine/third_party
+        cp -r demo/media media
+        mkdir media/showcase
+
+    - name: Stage RXDK clang, SDK and host tools
+      shell: pwsh
+      working-directory: nexgen
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: ./engine/tools/stage-rxdk.ps1
+
+    - name: Build the cook tool
+      run: |
+        cmake -S nexgen/engine -B build-host "-DNX_MEDIA=$("$PWD/media".Replace('\', '/'))"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build build-host --config Release --target cook --parallel 4
+
+    - name: Build
+      working-directory: nexgen/engine
+      run: |
+        $cook = (Get-ChildItem ..\..\build-host -Recurse -Filter cook.exe | Select-Object -First 1).FullName.Replace('\', '/')
+        $media = (Resolve-Path ..\..\media).Path.Replace('\', '/')
+        cmake --preset xboxog-release "-DNX_COOK=$cook" "-DNX_MEDIA=$media"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build --preset xboxog-release --target showcase_iso
+
+    - name: Package
+      shell: bash
+      run: |
+        out=nexgen/engine/build/xboxog-release
+        package=dist/StateOfTheArt-xbox-og
+        mkdir -p "$package"
+        cp -r "$out/Build/showcase/." "$package/"
+        cp "$out/XISO/showcase.iso" "$package.iso"
+        test -f "$package/default.xbe"
+        test -f "$package/media/sota/main/main.as"
+        cd dist && 7z a -bso0 StateOfTheArt-xbox-og.zip StateOfTheArt-xbox-og
+
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5.0.0
+      with:
+        name: StateOfTheArt-xbox-og
+        path: |
+          dist/*.zip
+          dist/*.iso
+        if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [ windows, xboxog ]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # Never cancelled once it has started: a newer push's release waits for it to finish.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0   # v5.0.0
+      with:
+        path: dist
+        pattern: StateOfTheArt-*
+        merge-multiple: true
+
+    - name: Publish
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        cat > notes.md <<'EOF'
+        An HD remake of Spaceballs' Amiga demo State of the Art (1992). The demo, its artwork and its music belong to its authors.
+
+        | Download | What to do |
+        |---|---|
+        | `StateOfTheArt-windows-x64.zip` | Unzip and run `nexgen.exe` |
+        | `StateOfTheArt-xbox-og.zip` | Original Xbox: copy the folder to the console and run `default.xbe` |
+        | `StateOfTheArt-xbox-og.iso` | For xemu or an ODE |
+
+        **Flashing images:** like the original, the ending strobes quickly for about 20 seconds.
+
+        EOF
+        echo "Built from ${GITHUB_SHA} with NexgenRedux ${ENGINE_REF}." >> notes.md
+        # Moved rather than made again, so download links keep working.
+        if gh release view latest > /dev/null 2>&1; then
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release upload latest dist/* --clobber
+          gh release edit latest --notes-file notes.md --latest
+        else
+          gh release create latest dist/* --target "$GITHUB_SHA" --title "State of the Art HD (latest build)" --notes-file notes.md --latest
+        fi
