@@ -1,0 +1,265 @@
+"""Makes everything the player reads out of the disk image: python tools/extract.py"""
+import struct
+import wave
+import zlib
+from pathlib import Path
+
+import brite
+import echo
+import grid
+import shapes
+
+ROOT = Path(__file__).resolve().parent.parent
+TRACK = 11 * 512
+
+disk = (ROOT / "disk" / "Stateart.adf").read_bytes()
+out = ROOT / "media" / "sota" / "main" / "asset"
+
+
+def tracks(first, count):
+    return disk[first * TRACK:(first + count) * TRACK]
+
+
+def save(name, data):
+    (out / name).write_bytes(data)
+    print(name, len(data))
+
+
+def png(name, width, height, rows, palette):
+    """An 8-bit palette PNG. `rows` is a byte a pixel, `palette` is (r, g, b) triples as bytes."""
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    lines = b"".join(bytes(1) + bytes(rows[y * width:(y + 1) * width]) for y in range(height))
+    signature = bytes([137, 80, 78, 71, 13, 10, 26, 10])
+    save(name, signature + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 3, 0, 0, 0))
+         + chunk(b"PLTE", palette) + chunk(b"IDAT", zlib.compress(lines)) + chunk(b"IEND", b""))
+
+
+def rgb(colours):
+    """Amiga 0x0RGB colours as PNG palette bytes."""
+    return bytes(((c >> s) & 15) * 17 for c in colours for s in (8, 4, 0))
+
+
+def pixels(planes, count, width, height):
+    """Bitplanes, one after another, as a byte a pixel."""
+    stride, size = width // 8, len(planes) // count
+    return bytearray(sum(((planes[p * size + y * stride + x // 8] >> (7 - x % 8)) & 1) << p for p in range(count))
+                     for y in range(height) for x in range(width))
+
+
+def unpack(data):
+    """The demo's picture packer: a PowerPacker relative, read and written backwards."""
+    unpacked, packed = struct.unpack(">II", data[4:12])
+    words = list(struct.unpack(f">{packed // 4}I", data[12:12 + packed]))
+    result = bytearray(unpacked)
+    at, buffer = unpacked, words.pop()
+
+    def bit():
+        nonlocal buffer
+        low, buffer = buffer & 1, buffer >> 1
+        if buffer == 0:  # that was the end marker, not a bit
+            word = words.pop()
+            low, buffer = word & 1, (word >> 1) | 0x80000000
+        return low
+
+    def bits(count):
+        value = 0
+        for _ in range(count):
+            value = value * 2 + bit()
+        return value
+
+    def run(width):
+        total = 0
+        while True:
+            part = bits(width)
+            total += part
+            if part != (1 << width) - 1:
+                return total
+
+    while at > 0:
+        if bit():  # literal bytes, each stored low bit first
+            for _ in range(run(3)):
+                byte = 0
+                for i in range(8):
+                    byte |= bit() << i
+                at -= 1
+                result[at] = byte
+        else:  # a copy of what is already written
+            kind = bits(2)
+            length, width = kind + 2, data[kind] + 1
+            if kind == 3:
+                if bit():
+                    length += run(3)
+                else:
+                    length += 14 + run(7)
+                width = data[3] + 1
+            offset = bits(width)
+            for _ in range(length):
+                byte = result[at + offset]
+                at -= 1
+                result[at] = byte
+    return bytes(result)
+
+
+# The intro: its soundtrack and every picture of the hand and the first dancers.
+save("music.mod", tracks(5, 7))
+save("intro.bin", shapes.intro(disk[0x3FEBC - 0x3EC00:2 * TRACK], tracks(2, 3), tracks(12, 6)))
+
+# The title cards: four words in 3 planes, then the credits in 1.
+stills, code = tracks(18, 3), tracks(21, 1)
+colours = [0x001, 0xDFE, 0xBDC, 0x9BA, 0x798, 0x254, 0x032, 0x576]
+for number, start in enumerate((0, 0x14C8, 0x1FC8, 0x220C), 1):
+    png(f"card{number}.png", 352, 283, pixels(unpack(stills[start:]), 3, 352, 283), rgb(colours))
+png("card5.png", 352, 290, pixels(unpack(code[0x996:]), 1, 352, 290), rgb([0x000, 0xDEF]))
+
+# The picture after them is hi-res: 640x256, 4 planes.
+colours = [0x000, 0xDAA, 0xB67, 0x935, 0x512, 0x767, 0xCFF, 0xBDE, 0x9BC, 0x699, 0x477, 0x365, 0x043, 0x032, 0x021, 0x254]
+png("picture.png", 640, 256, pixels(unpack(tracks(66, 4)), 4, 640, 256), rgb(colours))
+
+# The cards' drum hit: signed 8-bit at the Amiga period 523, cut off where the original stops it.
+rate = 3546895 // 523
+sample = tracks(22, 2)[:rate * 52 // 100]
+with wave.open(str(out / "hit.wav"), "wb") as wav:
+    wav.setnchannels(1)
+    wav.setsampwidth(1)
+    wav.setframerate(rate)
+    wav.writeframes(bytes(b ^ 0x80 for b in sample))
+print("hit.wav", len(sample))
+
+# The striped part: dancers as windows onto a scrolling pattern.
+part = tracks(72, 7)
+frames = [shapes.placed(part[start:], at) for start in (0x4080, 0x4230) for at in shapes.sequence(part[start:])]
+save("dance.bin", shapes.pack([[(1, points) for _, points in picture] for picture in frames]))
+save("paths.bin", part[0x80E0:0x8882])
+
+# Its pattern: 640x512, one bitplane, padded to 1024 wide, white where set.
+pattern = unpack(part)
+png("pattern.png", 1024, 512,
+    bytearray((pattern[y * 80 + x // 8] >> (7 - x % 8)) & 1 if x < 640 else 0 for y in range(512) for x in range(1024)),
+    bytes([0, 0, 0, 255, 255, 255]))
+
+# The main soundtrack sits behind its replay code; its last samples load later, from track 60.
+module = disk[24 * TRACK + 0x1226:66 * TRACK]
+size = 1084 + (max(module[952:1080]) + 1) * 1024 + 2 * sum(struct.unpack_from(">H", module, 42 + 30 * i)[0]
+                                                           for i in range(31))
+save("main.mod", module[:size])
+
+# The strips: 21 pictures of 224x46 in 3 planes, shown three at a time, swapping every 5th vblank between two palettes.
+code, data = tracks(79, 1), tracks(80, 5)
+sources = [0x40000, 0x402AC, 0x4066C, 0x40C64, 0x41004, 0x414BC, 0x41918, 0x41F28, 0x423AC, 0x42810, 0x42D34,
+           0x431BC, 0x43658, 0x43A38, 0x43E80, 0x444C8, 0x44894, 0x44C7C, 0x44F5C, 0x45634, 0x45B5C]
+palettes = [struct.unpack_from(">8H", code, at - 0x40000) for at in (0x40FE4, 0x41004)]
+rows = bytearray()
+for at in sources:
+    picture = pixels(unpack(data[at - 0x40000:]), 3, 224, 46)
+    for y in range(46):
+        line = picture[y * 224:(y + 1) * 224]
+        rows += line + bytes(8 + p for p in line)  # the left half in one palette, the right in the other
+png("strips.png", 448, 46 * 21, rows, rgb(palettes[0]) + rgb(palettes[1]))
+
+# Which three pictures and which palette on each of the part's 150 vblanks, stepped as the original does.
+table = [(v - 0x68000) // 0xF18 for v in struct.unpack_from(">30I", code, 0x40B5A - 0x40000)]
+row, beat, palette, wait, record = [0, 1, 2], 0, 0, 0, bytearray()
+
+
+def step():
+    global beat, palette
+    beat += 1
+    palette, beat = (1, 0) if beat == 2 else (0, beat)
+    row[0] += 3
+    if row[0] >= 30:
+        row[0] -= 30
+        row[1] += 3
+        row[2] += 6
+    for i in (1, 2):
+        row[i] = (row[i] + 3) % 30
+
+
+for vblank in range(1, 151):
+    if vblank <= 5:
+        step()
+    wait += 1
+    if wait == 5:
+        wait = 0
+        step()
+    record += bytes([table[row[0]], table[row[1]], table[row[2]], palette])
+save("strips.bin", record)
+
+# The strips come back later (track 109) with the same pictures and palettes in another order: four steps before it
+# is first seen, then one every 5th vblank for its 143.
+later = [(v - 0x68000) // 0xF18 for v in struct.unpack_from(">27I", tracks(109, 1), 0xB88)]
+row, beat, palette, record = [0, 1, 2], 0, 0, bytearray()
+
+
+def later_step():
+    global beat, palette
+    beat += 1
+    palette, beat = (1, 0) if beat == 2 else (0, beat)
+    row[0] += 3
+    if row[0] >= 27:
+        row[0] -= 27
+        row[1] += 3
+        row[2] += 6
+    for i in (1, 2):
+        row[i] = (row[i] + 3) % 27
+
+
+for _ in range(4):
+    later_step()
+for vblank in range(1, 144):
+    if vblank % 5 == 0:
+        later_step()
+    record += bytes([later[row[0]], later[row[1]], later[row[2]], palette])
+save("strips2.bin", record)
+
+# The echo part.
+frames, flags = echo.convert(tracks(85, 3))
+save("echo.bin", shapes.pack([parts for parts, _ in frames], lambda n, mask: frames[n][1][mask]))
+save("echo.flags", flags)
+save("echo.pal", struct.pack(">32H", *echo.palette()))
+
+# The grid part.
+pictures, colours = grid.convert(tracks(101, 2), tracks(103, 5))
+save("grid.bin", shapes.pack(pictures))
+save("grid.colours", colours)
+
+# The half-brite part, and its four background patterns (loaded earlier by the demo, from tracks 91 to 100).
+code = tracks(108, 1)
+save("brite.bin", shapes.pack(brite.convert(code)))
+save("brite.pal", struct.pack(">32H", *brite.palette(code)))
+raw = tracks(91, 10)
+for number in range(4):
+    png(f"brite{number}.png", 352, 290, pixels(raw[number * 0x31D8:(number + 1) * 0x31D8], 1, 352, 290),
+        bytes([255, 255, 255, 128, 128, 128]))
+
+# The blue part: a dancer over two moving copies of the striped part's pattern. Every 11th picture its script jumps
+# to another place in one of three animations.
+code, data = tracks(110, 1), tracks(111, 3)
+pictures = []
+for number in range(1, 377):
+    base, at = 0, number - 1
+    if number >= 11:
+        base, start = struct.unpack_from(">2I", code, 0x620 + 8 * (number // 11 - 1))
+        base, at = base - 0x34080, start + number % 11
+    frames = shapes.sequence(data[base:])
+    shape = shapes.placed(data[base:], frames[at]) if at < len(frames) else []
+    pictures.append([(1, points) for _, points in shape])
+save("blue.bin", shapes.pack(pictures))
+save("blue.paths", data[0x2CA0:0x3442])
+
+# The half-brite effect again, over other patterns. The demo loads 352 bytes less than four whole patterns.
+code = tracks(114, 4)
+save("brown.bin", shapes.pack(brite.later_convert(code)))
+save("brown.pal", struct.pack(">32H", *brite.later_palette(code)))
+raw = tracks(118, 9) + bytes(4 * 0x31D8 - 9 * TRACK)
+for number in range(4):
+    png(f"brown{number}.png", 352, 290, pixels(raw[number * 0x31D8:(number + 1) * 0x31D8], 1, 352, 290),
+        bytes([255, 255, 255, 128, 128, 128]))
+
+# The half-brite effect a third time, over the same patterns.
+code = tracks(127, 7)
+pictures, flags = brite.last_convert(code)
+save("fire.bin", shapes.pack(pictures))
+save("fire.flags", flags)
+save("fire.pal", struct.pack(">32H", *brite.last_palette(code)))

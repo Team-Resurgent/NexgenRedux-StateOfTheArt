@@ -1,0 +1,731 @@
+// The intro of Spaceballs' State of the Art (1992), drawn natively from the disk's own shape data.
+
+const float VBLANK = 50;          // the PAL Amiga's frames a second; shapes change on every other one
+const int END = 961;              // the vblank on which the original moves on to its next part
+// The holds below that cover disk loading are estimates.
+const int CREDITS = 274;          // when the credits card follows the four word cards
+const int PICTURE_AT = END + 415; // the full-screen picture, after the last card has paled away
+const int PICTURE_OUT = PICTURE_AT + 226;
+const int CARDS_END = PICTURE_OUT + 17;
+const int DANCE_END = CARDS_END + 480;   // the pattern part, as long as the original's
+const int STRIPS_END = DANCE_END + 150;  // the three rows of pictures
+const int ECHO_END = STRIPS_END + 566;   // the dancer with echoes
+const int GRID_END = ECHO_END + 422;     // the dancer over a colour grid
+const int BRITE_END = GRID_END + 350;    // five echoes over a flickering pattern
+const int STRIPS2_END = BRITE_END + 143; // the rows of pictures again
+const int BLUE_END = STRIPS2_END + 848;  // the dancer in changing colours; length estimated
+const int BROWN_END = BLUE_END + 715;    // the half-brite echoes again
+const int FIRE_END = BROWN_END + 1618;   // and a third time, longer
+const int MUSIC_AT = 110;         // estimated: the original starts it once its tracks have loaded
+
+// The intro's pictures, already cut into trapezoids by tools/shapes.py.
+class Pictures
+{
+    Packed@ reader;
+    array<uint> frames;
+
+    void load(const string &in name)
+    {
+        @reader = Packed(Assets::read(name));
+        reader.bigEndian = true;
+        uint count = reader.readU16();
+        for (uint i = 0; i < count; i++)
+            frames.insertLast(reader.readU32());
+    }
+
+    // Four corners and a plane mask (1, 2 or 3) for each trapezoid of a picture.
+    void decode(int index, array<Vec2> &inout corners, array<uint> &inout masks, float overlap = 0.5f)
+    {
+        corners.resize(0);
+        masks.resize(0);
+        if (index < 0 || index >= int(frames.length()))
+            return;
+        reader.position = frames[index];
+        uint count = reader.readU16();
+        const float sx = 960.0f / 352 / 16, sy = 720.0f / 290 / 16;
+        for (uint i = 0; i < count; i++)
+        {
+            masks.insertLast(reader.readU8());
+            float top = reader.readU16() * sy, bottom = reader.readU16() * sy;
+            float a = 160 + reader.readU16() * sx, b = 160 + reader.readU16() * sx;
+            float c = 160 + reader.readU16() * sx, d = 160 + reader.readU16() * sx;
+            // Each piece is grown a little over its neighbours, or the background shows through at the joins.
+            corners.insertLast(Vec2(a - overlap, top - overlap));
+            corners.insertLast(Vec2(b + overlap, top - overlap));
+            corners.insertLast(Vec2(d + overlap, bottom + overlap));
+            corners.insertLast(Vec2(c - overlap, bottom + overlap));
+        }
+    }
+}
+
+// An Amiga colour, 0x0RGB.
+Color amiga(uint rgb)
+{
+    return Color(float((rgb >> 8) & 15) / 15, float((rgb >> 4) & 15) / 15, float(rgb & 15) / 15);
+}
+
+Color fade(uint from, uint to, int vblank, int start, int length)
+{
+    float t = float(vblank - start) / float(length);
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    Color a = amiga(from), b = amiga(to);
+    return Color(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t);
+}
+
+class Main : Screen
+{
+    Pictures pictures;
+    Sound@ music = Assets::sound("asset:music.mod");
+    Voice voice;
+    array<Texture@> cards = { Assets::texture("asset:card1.png"), Assets::texture("asset:card2.png"),
+                              Assets::texture("asset:card3.png"), Assets::texture("asset:card4.png"),
+                              Assets::texture("asset:card5.png") };
+    Sound@ hit = Assets::sound("asset:hit.wav");
+    Texture@ picture = Assets::texture("asset:picture.png");
+    Pictures dancers;
+    Texture@ pattern = Assets::texture("asset:pattern.png");
+    Sound@ theme = Assets::sound("asset:main.mod");
+    Packed@ paths;
+    Texture@ strips = Assets::texture("asset:strips.png");
+    Packed@ steps;
+    Packed@ laterSteps;
+    Pictures echoes;
+    string echoFlags;
+    array<uint> echoColours;
+    array<Vec2> echoCorners;
+    array<uint> echoMasks;
+    int echoShown = -1;
+    Pictures gridded;
+    Packed@ gridColours;
+    array<Vec2> gridCorners;
+    array<uint> gridMasks;
+    int gridShown = -1;
+    Pictures brites;
+    array<uint> briteColours;
+    array<Texture@> shades = { Assets::texture("asset:brite0.png"), Assets::texture("asset:brite1.png"),
+                               Assets::texture("asset:brite2.png"), Assets::texture("asset:brite3.png") };
+    array<Vec2> briteCorners;
+    array<uint> briteMasks;
+    int briteShown = -1;
+    Pictures browns;
+    array<uint> brownColours;
+    array<Texture@> brownShades = { Assets::texture("asset:brown0.png"), Assets::texture("asset:brown1.png"),
+                                    Assets::texture("asset:brown2.png"), Assets::texture("asset:brown3.png") };
+    array<Vec2> brownCorners;
+    array<uint> brownMasks;
+    int brownShown = -1;
+    Pictures fires;
+    array<uint> fireColours;
+    string fireFlags;
+    array<Vec2> fireCorners;
+    array<uint> fireMasks;
+    int fireShown = -1;
+    Pictures blues;
+    Packed@ bluePaths;
+    array<Texture@> blueMasks = { Assets::picture(960, 720), Assets::picture(960, 720), Assets::picture(960, 720) };
+    Texture@ both = Assets::picture(960, 720);   // where the two copies of the pattern overlap
+    bool themed = false;
+    int card = -1;                // the title card showing, if any
+    array<Vec2> corners;
+    array<uint> masks;
+    float time = 0;
+    int vblank = 0;
+    int shown = -1;
+    bool playing = false;
+
+    Main()
+    {
+        pictures.load("asset:intro.bin");
+        dancers.load("asset:dance.bin");
+        @paths = Packed(Assets::read("asset:paths.bin"));
+        paths.bigEndian = true;
+        @steps = Packed(Assets::read("asset:strips.bin"));
+        @laterSteps = Packed(Assets::read("asset:strips2.bin"));
+        browns.load("asset:brown.bin");
+        Packed brownPalette(Assets::read("asset:brown.pal"));
+        brownPalette.bigEndian = true;
+        for (uint i = 0; i < 32; i++)
+            brownColours.insertLast(brownPalette.readU16());
+        fires.load("asset:fire.bin");
+        fireFlags = Assets::read("asset:fire.flags");
+        Packed firePalette(Assets::read("asset:fire.pal"));
+        firePalette.bigEndian = true;
+        for (uint i = 0; i < 32; i++)
+            fireColours.insertLast(firePalette.readU16());
+        blues.load("asset:blue.bin");
+        @bluePaths = Packed(Assets::read("asset:blue.paths"));
+        bluePaths.bigEndian = true;
+        echoes.load("asset:echo.bin");
+        gridded.load("asset:grid.bin");
+        brites.load("asset:brite.bin");
+        Packed shadeColours(Assets::read("asset:brite.pal"));
+        shadeColours.bigEndian = true;
+        for (uint i = 0; i < 32; i++)
+            briteColours.insertLast(shadeColours.readU16());
+        @gridColours = Packed(Assets::read("asset:grid.colours"));
+        gridColours.bigEndian = true;
+        echoFlags = Assets::read("asset:echo.flags");
+        Packed colours(Assets::read("asset:echo.pal"));
+        colours.bigEndian = true;
+        for (uint i = 0; i < 32; i++)
+            echoColours.insertLast(colours.readU16());
+    }
+
+    void update(float dt)
+    {
+        time += dt;
+        vblank = int(time * VBLANK);
+        if (!playing && vblank >= MUSIC_AT && vblank < END && music.ready)
+        {
+            voice = music.playMusic(1, 0, false);
+            playing = true;
+        }
+        // Past what is ported: start again.
+        if (vblank >= FIRE_END)
+        {
+            fireShown = -1;
+            brownShown = -1;
+            voice.stop(0);
+            briteShown = -1;
+            echoShown = -1;
+            gridShown = -1;
+            themed = false;
+            time = 0;
+            vblank = 0;
+            shown = -1;
+            card = -1;
+            playing = false;
+        }
+
+        if (vblank >= CARDS_END)
+        {
+            card = -1;
+            if (!themed && theme.ready)
+            {
+                voice = theme.playMusic(1, 0, false);
+                themed = true;
+            }
+            if (vblank >= BLUE_END)
+                return;
+            if (vblank >= STRIPS2_END)
+            {
+                blues.decode(blueNumber(vblank - STRIPS2_END) - 1, corners, masks, 0);
+                return;
+            }
+            dancers.decode((vblank - CARDS_END) / 2 < int(dancers.frames.length()) ? (vblank - CARDS_END) / 2
+                                                                                   : int(dancers.frames.length()) - 1,
+                           corners, masks, 0);
+            return;
+        }
+
+        if (vblank >= END)
+        {
+            if (playing)
+            {
+                voice.stop(0);
+                playing = false;
+            }
+            int since = vblank - END;
+            int now = since >= CREDITS ? 4 : since < 213 ? since / 71 : 3;
+            if (now != card)
+            {
+                card = now;
+                if (card < 4)
+                    hit.play((40 + 8 * card) / 64.0f);
+            }
+            return;
+        }
+
+        int tick = vblank / 2;
+        if (tick == shown)
+            return;
+        shown = tick;
+        pictures.decode(tick - 1, corners, masks);
+    }
+
+    void draw(Canvas@ c)
+    {
+        c.design(1280, 720);
+        if (vblank >= BROWN_END)
+        {
+            drawFire(c);
+            return;
+        }
+        if (vblank >= BLUE_END)
+        {
+            drawBrown(c);
+            return;
+        }
+        if (vblank >= STRIPS2_END)
+        {
+            drawBlue(c);
+            return;
+        }
+        if (vblank >= BRITE_END)
+        {
+            drawStrips(c, laterSteps, vblank - BRITE_END);
+            return;
+        }
+        if (vblank >= GRID_END)
+        {
+            drawBrite(c);
+            return;
+        }
+        if (vblank >= ECHO_END)
+        {
+            drawGrid(c);
+            return;
+        }
+        if (vblank >= STRIPS_END)
+        {
+            drawEchoes(c);
+            return;
+        }
+        if (vblank >= DANCE_END)
+        {
+            drawStrips(c, steps, vblank - DANCE_END);
+            return;
+        }
+        if (vblank >= CARDS_END)
+        {
+            drawDance(c);
+            return;
+        }
+        if (card >= 0)
+        {
+            if (vblank >= PICTURE_AT)
+                drawPicture(c);
+            else
+                drawCard(c);
+            return;
+        }
+
+        Color background = amiga(0x102);
+        Color one = vblank < 60 ? amiga(0xFFF) : fade(0xFFF, 0x214, vblank, 60, 32);
+        Color two = vblank < 579 ? background : amiga(0x214);
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        c.rect(160, 0, 960, 720, background);   // 4:3, as the Amiga showed it
+
+        // Where both planes cover, the third colour.
+        Color three = vblank < 116 ? one : vblank < 389 ? fade(0x214, 0x103, vblank, 116, 6)
+                                                        : fade(0x103, 0x214, vblank, 389, 10);
+        array<Color> colors = { background, one, two, three };
+        for (uint i = 0; i < masks.length(); i++)
+        {
+            array<Vec2> quad = { corners[i * 4], corners[i * 4 + 1], corners[i * 4 + 2], corners[i * 4 + 3] };
+            array<uint> triangles = { 0, 1, 2, 0, 2, 3 };
+            Color k = colors[masks[i]];
+            array<Color> tint = { k, k, k, k };
+            c.mesh(null, quad, quad, White, triangles, tint);
+        }
+    }
+
+    // The first four flash up and fade to black; the fifth fades in and stays.
+    void drawCard(Canvas@ c)
+    {
+        int since = vblank - END - (card < 4 ? card * 71 : CREDITS);
+        int step = since / 2;
+        float light = card < 4 ? 1 - step / 22.0f : step / 7.0f;
+        light = light < 0 ? 0 : light > 1 ? 1 : light;
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        float height = card < 4 ? 283 * 720.0f / 290 : 720;
+        c.image(cards[card], 160, 0, 960, height, Color(light, light, light));
+        // The last card pales to its own background before the picture.
+        if (card == 4 && vblank >= PICTURE_AT - 30)
+        {
+            Color pale = amiga(0xDEF);
+            pale.a = (vblank - (PICTURE_AT - 30)) / 30.0f;
+            c.rect(160, 0, 960, 720, pale);
+        }
+    }
+
+    // In from the pale colour, a hold, and out to black.
+    void drawPicture(Canvas@ c)
+    {
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        float arrived = (vblank - PICTURE_AT) / 21.0f;
+        float light = vblank < PICTURE_OUT ? 1 : 1 - (vblank - PICTURE_OUT) / 16.0f;
+        light = light < 0 ? 0 : light;
+        if (arrived < 1)
+            c.rect(203.6f, 42.2f, 872.7f, 635.6f, amiga(0xBDE));
+        c.image(picture, 203.6f, 42.2f, 872.7f, 635.6f, Color(light, light, light, arrived < 1 ? arrived : 1));
+    }
+
+    uint path(uint at) { paths.position = at; return paths.readU16(); }
+
+    // Where in the pattern each point of the stage looks, with a copy shifted by (x, y) of the pattern's pixels.
+    array<Vec2>@ shifted(const array<Vec2> &in points, float x, float y)
+    {
+        array<Vec2> uvs(points.length());
+        for (uint i = 0; i < points.length(); i++)
+            uvs[i] = Vec2(((points[i].x - 160) * 352 / 960 + x) / 1024, (points[i].y * 290 / 720 + y) / 512);
+        return uvs;
+    }
+
+    // Fills triangles with the two copies of the pattern: one colour where only the first is set, one where only the
+    // second is, and one where both are. Neither is black, as on the Amiga.
+    void mix(Canvas@ c, const array<Vec2> &in points, const array<uint> &in triangles, float x, float ya, float yb,
+             uint first, uint second, uint overlap, float light)
+    {
+        Color a = amiga(first), b = amiga(second), ab = amiga(overlap);
+        Color most(a.r > b.r ? a.r : b.r, a.g > b.g ? a.g : b.g, a.b > b.b ? a.b : b.b);
+        array<Vec2> whole(points.length());
+        for (uint i = 0; i < points.length(); i++)
+            whole[i] = Vec2((points[i].x - 160) / 960, points[i].y / 720);
+
+        c.blend = BlendNone;
+        c.mesh(pattern, points, shifted(points, x, ya), Color(a.r * light, a.g * light, a.b * light), triangles);
+        c.blend = BlendLighten;
+        c.mesh(pattern, points, shifted(points, 0, yb), Color(b.r * light, b.g * light, b.b * light), triangles);
+        // Put the overlap right: take away what is too much, then add what is missing.
+        c.blend = BlendSubtract;
+        c.mesh(both, points, whole, Color(light * over(most.r, ab.r), light * over(most.g, ab.g),
+                                          light * over(most.b, ab.b)), triangles);
+        c.blend = BlendAdd;
+        c.mesh(both, points, whole, Color(light * over(ab.r, most.r), light * over(ab.g, most.g),
+                                          light * over(ab.b, most.b)), triangles);
+        c.blend = BlendAlpha;
+    }
+
+    float over(float a, float b) { return a > b ? a - b : 0; }
+
+    void drawDance(Canvas@ c)
+    {
+        int since = vblank - CARDS_END;
+        uint n = since + 1;
+        float x = path(6 * n % 1000), ya = path(1000 + 4 * n % 954), yb = path(1000 + 6 * n % 954);
+        float rise = (since - 20) / 16.0f, fall = (since - 460) / 16.0f;
+        rise = rise < 0 ? 0 : rise > 1 ? 1 : rise;
+        float light = fall < 0 ? rise : fall > 1 ? 0 : 1 - fall;
+
+        array<Vec2> stage = { Vec2(160, 0), Vec2(1120, 0), Vec2(1120, 720), Vec2(160, 720) };
+        array<uint> two = { 0, 1, 2, 0, 2, 3 };
+        if (c.beginPicture(both, Color(0, 0, 0)))
+        {
+            array<Vec2> all = { Vec2(0, 0), Vec2(960, 0), Vec2(960, 720), Vec2(0, 720) };
+            c.mesh(pattern, all, shifted(stage, x, ya), White, two);
+            c.blend = BlendMultiply;
+            c.mesh(pattern, all, shifted(stage, 0, yb), White, two);
+            c.blend = BlendAlpha;
+            c.endPicture();
+        }
+
+        c.design(1280, 720);
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        mix(c, stage, two, x, ya, yb, 0x170, 0x707, 0x711, light);
+
+        array<uint> triangles;
+        for (uint i = 0; i < masks.length() && i < 1024; i++)
+        {
+            uint at = i * 4;
+            triangles.insertLast(at); triangles.insertLast(at + 1); triangles.insertLast(at + 2);
+            triangles.insertLast(at); triangles.insertLast(at + 2); triangles.insertLast(at + 3);
+        }
+        if (triangles.length() > 0)
+            mix(c, corners, triangles, x, ya, yb, 0xD00, 0xD70, 0xBB0, light);
+    }
+
+    // The pattern copies as three masks that never overlap: only the first set, only the second, and both.
+    void masksOfPattern(Canvas@ c, float x, float ya, float yb)
+    {
+        array<Vec2> stage = { Vec2(160, 0), Vec2(1120, 0), Vec2(1120, 720), Vec2(160, 720) };
+        array<Vec2> all = { Vec2(0, 0), Vec2(960, 0), Vec2(960, 720), Vec2(0, 720) };
+        array<uint> two = { 0, 1, 2, 0, 2, 3 };
+        array<Vec2>@ a = shifted(stage, x, ya);
+        array<Vec2>@ b = shifted(stage, 0, yb);
+        for (uint i = 0; i < 3; i++)
+        {
+            if (!c.beginPicture(blueMasks[i], Color(0, 0, 0)))
+                continue;
+            c.mesh(pattern, all, i == 1 ? b : a, White, two);
+            c.blend = i == 2 ? BlendMultiply : BlendSubtract;
+            c.mesh(pattern, all, i == 1 ? a : b, White, two);
+            c.blend = BlendAlpha;
+            c.endPicture();
+        }
+    }
+
+    // Fills triangles with four colours: by neither copy, the first, the second and both.
+    void four(Canvas@ c, const array<Vec2> &in points, const array<uint> &in triangles, const array<uint> &in colours)
+    {
+        array<Vec2> whole(points.length());
+        array<Color> flat(points.length());
+        Color base = amiga(colours[0]);
+        for (uint i = 0; i < points.length(); i++)
+        {
+            whole[i] = Vec2((points[i].x - 160) / 960, points[i].y / 720);
+            flat[i] = base;
+        }
+        c.blend = BlendNone;
+        c.mesh(null, points, points, White, triangles, flat);
+        for (uint i = 0; i < 3; i++)
+        {
+            Color k = amiga(colours[i + 1]);
+            c.blend = BlendAdd;
+            c.mesh(blueMasks[i], points, whole, Color(over(k.r, base.r), over(k.g, base.g), over(k.b, base.b)),
+                   triangles);
+            c.blend = BlendSubtract;
+            c.mesh(blueMasks[i], points, whole, Color(over(base.r, k.r), over(base.g, k.g), over(base.b, k.b)),
+                   triangles);
+        }
+        c.blend = BlendAlpha;
+    }
+
+    void drawBlue(Canvas@ c)
+    {
+        int since = vblank - STRIPS2_END;
+        uint n = since + 2;
+        float x = bluePath(6 * n % 1000), ya = bluePath(1000 + 4 * n % 954), yb = bluePath(1000 + 6 * n % 954);
+        masksOfPattern(c, x, ya, yb);
+        c.design(1280, 720);
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+
+        // The picture number decides the colours: every 11th they are negated, as the original does.
+        int number = blueNumber(since);
+        if (number < 3)
+            return;
+        array<uint> palette = { 0x000, 0x06A, 0xFF5, 0x07A, 0xFF5, 0x08A, 0xFF5, 0x600 };
+        bool negated = ((number - 1) / 11) % 2 == 1;
+        int faded = since - 828;
+        faded = faded < 0 ? 0 : faded > 16 ? 16 : faded;
+        for (uint i = 0; i < 8; i++)
+        {
+            if (faded > 0 && (i == 1 || i == 2 || i == 4 || i == 6))
+                palette[i] = dim(palette[i], 16 - faded);
+            else if (negated)
+                palette[i] = (0x1000 - palette[i]) & 0xFFF;
+        }
+
+        array<Vec2> stage = { Vec2(160, 0), Vec2(1120, 0), Vec2(1120, 720), Vec2(160, 720) };
+        array<uint> two = { 0, 1, 2, 0, 2, 3 };
+        array<uint> behind = { palette[0], palette[2], palette[4], palette[6] };
+        four(c, stage, two, behind);
+
+        array<uint> triangles;
+        for (uint i = 0; i < masks.length() && i < 1024; i++)
+        {
+            uint at = i * 4;
+            triangles.insertLast(at); triangles.insertLast(at + 1); triangles.insertLast(at + 2);
+            triangles.insertLast(at); triangles.insertLast(at + 2); triangles.insertLast(at + 3);
+        }
+        array<uint> inside = { palette[1], palette[3], palette[5], palette[7] };
+        if (triangles.length() > 0)
+            four(c, corners, triangles, inside);
+    }
+
+    // The original draws 376 pictures, at a rate its own speed sets; spread evenly over the part here.
+    int blueNumber(int since)
+    {
+        int number = 1 + since * 376 / (BLUE_END - STRIPS2_END);
+        return number > 376 ? 376 : number;
+    }
+
+    float bluePath(uint at) { bluePaths.position = at; return bluePaths.readU16(); }
+
+    uint dim(uint colour, int sixteenths)
+    {
+        return (((colour >> 8) & 15) * sixteenths / 16) << 8 | (((colour >> 4) & 15) * sixteenths / 16) << 4 |
+               ((colour & 15) * sixteenths / 16);
+    }
+
+    void drawStrips(Canvas@ c, Packed@ steps, int since)
+    {
+        steps.position = uint(since) * 4;
+        array<uint> row = { steps.readU8(), steps.readU8(), steps.readU8() };
+        uint palette = steps.readU8();
+
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        c.rect(160, 0, 960, 720, amiga(palette == 0 ? 0x000 : 0xEFF));
+        const float sx = 960.0f / 352, sy = 720.0f / 290;
+        for (uint i = 0; i < 3; i++)
+        {
+            float left = 160 + 64 * sx, top = (68 + 46 * i) * sy;
+            array<Vec2> quad = { Vec2(left, top), Vec2(left + 224 * sx, top), Vec2(left + 224 * sx, top + 46 * sy),
+                                 Vec2(left, top + 46 * sy) };
+            float u = palette * 0.5f, v = row[i] / 21.0f;
+            array<Vec2> uvs = { Vec2(u, v), Vec2(u + 0.5f, v), Vec2(u + 0.5f, v + 1 / 21.0f), Vec2(u, v + 1 / 21.0f) };
+            array<uint> triangles = { 0, 1, 2, 0, 2, 3 };
+            c.mesh(strips, quad, uvs, White, triangles);
+        }
+    }
+
+    void drawEchoes(Canvas@ c)
+    {
+        int tick = (vblank - STRIPS_END) / 2;
+        if (tick >= int(echoes.frames.length()))
+            tick = echoes.frames.length() - 1;
+        if (tick != echoShown)
+        {
+            echoes.decode(tick, echoCorners, echoMasks);
+            echoShown = tick;
+        }
+        Packed flags(echoFlags);
+        flags.position = tick;
+        bool inverted = flags.readU8() != 0;
+
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        c.rect(160, 0, 960, 720, amiga(inverted ? echoColours[0] ^ 0xFFF : echoColours[0]));
+        fill(c, echoCorners, echoMasks, echoColours, inverted ? 0xFFF : 0);
+    }
+
+    void drawGrid(Canvas@ c)
+    {
+        int tick = (vblank - ECHO_END) / 2;
+        if (tick >= int(gridded.frames.length()))
+            tick = gridded.frames.length() - 1;
+        if (tick != gridShown)
+        {
+            gridded.decode(tick, gridCorners, gridMasks);
+            gridShown = tick;
+        }
+        // The colours of each cell behind, then of each cell inside the echo.
+        const uint cells = 15 * 17;
+        array<Color> behind(cells), inside(cells);
+        gridColours.position = tick * cells * 4;
+        for (uint i = 0; i < cells; i++)
+            behind[i] = amiga(gridColours.readU16());
+        for (uint i = 0; i < cells; i++)
+            inside[i] = amiga(gridColours.readU16());
+
+        const float wide = 960.0f / 15, high = 720.0f / 17;
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        for (uint i = 0; i < cells; i++)
+            c.rect(160 + (i % 15) * wide, (i / 15) * high, wide, high, behind[i]);
+
+        for (uint i = 0; i < gridMasks.length(); i++)
+        {
+            array<Vec2> quad = { gridCorners[i * 4], gridCorners[i * 4 + 1], gridCorners[i * 4 + 2],
+                                 gridCorners[i * 4 + 3] };
+            // The dancer, with or without the echo under it, is black.
+            if (gridMasks[i] != 2)
+            {
+                array<uint> two = { 0, 1, 2, 0, 2, 3 };
+                c.mesh(null, quad, quad, Color(0, 0, 0), two);
+                continue;
+            }
+            // The echo takes its colour from the cell it is in, so cut it where the cells change.
+            float top = quad[0].y, bottom = quad[3].y;
+            for (float y = top; y < bottom;)
+            {
+                int row = int(y / high);
+                float next = (row + 1) * high;
+                if (next > bottom || next <= y)
+                    next = bottom;
+                float a = (y - top) / (bottom - top), b = (next - top) / (bottom - top);
+                float l0 = quad[0].x + (quad[3].x - quad[0].x) * a, r0 = quad[1].x + (quad[2].x - quad[1].x) * a;
+                float l1 = quad[0].x + (quad[3].x - quad[0].x) * b, r1 = quad[1].x + (quad[2].x - quad[1].x) * b;
+                int first = int(((l0 < l1 ? l0 : l1) - 160) / wide);
+                int last = int(((r0 > r1 ? r0 : r1) - 160) / wide);
+                for (int column = first; column <= last; column++)
+                {
+                    if (column < 0 || column > 14 || row < 0 || row > 16)
+                        continue;
+                    float x0 = 160 + column * wide, x1 = x0 + wide;
+                    array<Vec2> piece = { Vec2(within(l0, x0, x1), y), Vec2(within(r0, x0, x1), y),
+                                          Vec2(within(r1, x0, x1), next), Vec2(within(l1, x0, x1), next) };
+                    array<uint> two = { 0, 1, 2, 0, 2, 3 };
+                    c.mesh(null, piece, piece, inside[row * 15 + column], two);
+                }
+                y = next;
+            }
+        }
+    }
+
+    float within(float x, float low, float high) { return x < low ? low : x > high ? high : x; }
+
+    void fill(Canvas@ c, const array<Vec2> &in corners, const array<uint> &in masks, const array<uint> &in palette,
+              uint flip)
+    {
+        // Up to 4096 points to a mesh.
+        for (uint first = 0; first < masks.length(); first += 1000)
+        {
+            uint count = masks.length() - first;
+            if (count > 1000)
+                count = 1000;
+            array<Vec2> points(count * 4);
+            array<Color> colors(count * 4);
+            array<uint> triangles(count * 6);
+            for (uint i = 0; i < count; i++)
+            {
+                uint rgb = palette[masks[first + i]];
+                Color k = amiga(rgb ^ flip);
+                for (uint j = 0; j < 4; j++)
+                {
+                    points[i * 4 + j] = corners[(first + i) * 4 + j];
+                    colors[i * 4 + j] = k;
+                }
+                triangles[i * 6] = i * 4;
+                triangles[i * 6 + 1] = i * 4 + 1;
+                triangles[i * 6 + 2] = i * 4 + 2;
+                triangles[i * 6 + 3] = i * 4;
+                triangles[i * 6 + 4] = i * 4 + 2;
+                triangles[i * 6 + 5] = i * 4 + 3;
+            }
+            c.mesh(null, points, points, White, triangles, colors);
+        }
+    }
+
+    void drawFire(Canvas@ c)
+    {
+        int since = vblank - BROWN_END;
+        int tick = since / 2;
+        if (tick >= int(fires.frames.length()))
+            tick = fires.frames.length() - 1;
+        if (tick != fireShown)
+        {
+            fires.decode(tick, fireCorners, fireMasks);
+            fireShown = tick;
+        }
+        uint flags = fireFlags[tick];
+        array<uint> palette = fireColours;
+        if ((flags & 1) != 0)
+            for (uint i = 1; i < 32; i++)
+                palette[i] = palette[i] ^ 0xFFF;
+        if ((flags & 4) != 0)
+            palette[0] = (flags & 2) != 0 ? 0x104 : 0x500;
+        // In its last vblanks the original counts the background down, a red step at a time.
+        if (since >= 1608)
+            palette[0] = (palette[0] + 0x1000 - 0x100 * ((since - 1606) / 2)) & 0xFFF;
+        // The pattern moves on with each picture drawn, from the fourth.
+        int moved = tick >= 3 ? tick - 2 : 0;
+        halfBrite(c, fireCorners, fireMasks, palette, brownShades[((moved + 1) % 8) / 2]);
+    }
+
+    void drawBrown(Canvas@ c)
+    {
+        int tick = (vblank - BLUE_END) / 2;
+        if (tick >= int(browns.frames.length()))
+            tick = browns.frames.length() - 1;
+        if (tick != brownShown)
+        {
+            browns.decode(tick, brownCorners, brownMasks);
+            brownShown = tick;
+        }
+        halfBrite(c, brownCorners, brownMasks, brownColours, brownShades[((tick + 2) % 8) / 2]);
+    }
+
+    // The shapes in their colours, then the pattern: the sixth bitplane, where the Amiga halves the brightness.
+    void halfBrite(Canvas@ c, const array<Vec2> &in points, const array<uint> &in which,
+                   const array<uint> &in palette, Texture@ shade)
+    {
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        c.rect(160, 0, 960, 720, amiga(palette[0]));
+        fill(c, points, which, palette, 0);
+        c.blend = BlendMultiply;
+        c.image(shade, 160, 0, 960, 720);
+        c.blend = BlendAlpha;
+    }
+
+    void drawBrite(Canvas@ c)
+    {
+        int tick = (vblank - GRID_END) / 2;
+        if (tick >= int(brites.frames.length()))
+            tick = brites.frames.length() - 1;
+        if (tick != briteShown)
+        {
+            brites.decode(tick, briteCorners, briteMasks);
+            briteShown = tick;
+        }
+        halfBrite(c, briteCorners, briteMasks, briteColours, shades[((tick + 2) % 8) / 2]);
+    }
+}
