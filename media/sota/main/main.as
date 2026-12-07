@@ -875,6 +875,9 @@ class Main : Screen
         if (tick != mirrorShown)
         {
             mirrors.decode(tick, mirrorCorners, mirrorMasks);
+            // The cube was cut off at the sides of a 4:3 picture: stretched, it fills the whole screen.
+            for (uint i = 0; i < mirrorCorners.length(); i++)
+                mirrorCorners[i].x = (mirrorCorners[i].x - 165) * 1280 / 944;   // its edges are just inside 160..1120
             mirrorShown = tick;
         }
         // White from black, then into the first colours; later by way of white into the second and the third.
