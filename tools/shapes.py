@@ -82,12 +82,16 @@ def carried(shapes):
     done = []
     for plane, points in shapes:
         outline = []
-        for a, b in zip(points, points[1:] + points[:1]):
+        for i, a in enumerate(points):
+            b = points[(i + 1) % len(points)]
             outline.append(a)
+            # Well above the foot, an outline that goes on down from either end is no cut: the top of a gap between
+            # two legs, say.
+            on_down = points[i - 1][1] > a[1] + 0.5 or points[(i + 2) % len(points)][1] > b[1] + 0.5
             width, high = abs(b[0] - a[0]), min(a[1], b[1])
             # The higher ones only where wide, as a cut leg or wrist is and a pointed foot is not.
             if (width > 0.01 and abs(b[1] - a[1]) <= 0.35 * width and (high >= 282 or high >= 276 and width >= 6)
-                    and lowest(plane, a, b)):
+                    and not (high < 285 and on_down) and lowest(plane, a, b)):
                 outline += [(a[0], 292), (b[0], 292)]
         done.append((plane, outline))
     return done
