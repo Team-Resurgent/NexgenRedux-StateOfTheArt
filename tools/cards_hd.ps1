@@ -36,12 +36,12 @@ function Save-Half($name, $big) {
     $small.Save("$PSScriptRoot/../media/sota/main/asset/$name", [System.Drawing.Imaging.ImageFormat]::Png)
 }
 
-function Save-Card($name, $background, $ink, $shapes, $over) {
+function Save-Card($name, $background, $ink, $shapes, $over, $lines = 283) {   # how many of the lines fill the height
     $big = New-Object System.Drawing.Bitmap 3840, 2160
     $g = [System.Drawing.Graphics]::FromImage($big)
     $g.Clear($background)
     $g.SmoothingMode = "AntiAlias"
-    $g.ScaleTransform([single](2 * 1440 / 352), [single](2 * 1080 / 283))
+    $g.ScaleTransform([single](2 * 1440 / 352), [single](2 * 1080 / $lines))
     $g.TranslateTransform([single](160 * 352 / 960), 0)
     $brush = New-Object System.Drawing.SolidBrush $ink
     foreach ($shape in $shapes) { $g.FillPath($brush, $shape) }
@@ -64,7 +64,7 @@ $e = New-Shape @(
     "M 299.5 0", "L 378 0", "L 378 30", "L 337.5 30", "L 337.5 102.5", "L 373 102.5", "L 373 139", "L 337.5 139",
     "L 337.5 231", "L 379 231", "L 379 266.5", "L 299.5 266.5")
 Save-Card "card1_hd.png" $dark $light @($s, (Box 39 0 138.7 30), (Box 69.5 29 107.5 266.5), $a,
-    (Box 198.5 0 298.5 30), (Box 229.5 29 267.5 266.5), $e)
+    (Box 198.5 0 298.5 30), (Box 229.5 29 267.5 266.5), $e) @() 266.4   # the letters stand on the bottom edge
 
 # OF. The O and F touch: the originals leave a sliver between them.
 $o = New-Shape @(
