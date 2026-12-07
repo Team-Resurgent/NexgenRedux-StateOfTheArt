@@ -12,8 +12,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/main.png" alt="The blue dancer over the ring pattern" width="80%">
+  <a href="https://www.youtube.com/watch?v=u5-NiTgny0I"><img src="docs/screenshots/main.png" alt="Watch the video: the blue dancer over the ring pattern" width="80%"></a>
 </p>
+
+<p align="center"><a href="https://www.youtube.com/watch?v=u5-NiTgny0I"><b>Watch the video on YouTube</b></a></p>
 
 A work in progress, with every part now ported: the intro, title cards, production screen, striped dancer, picture strips, echo dancer, colour-grid dancer, half-brite dancer, second strips, blue dancer and two more half-brite dancers and layered shapes, a fourth half-brite dancer the long last dance and the ending of **State of the Art** by **Spaceballs** (Amiga, 1992), redrawn from the disk's own shape
 data by a [Nexgen Redux](https://github.com/Team-Resurgent/NexgenRedux) screen. The demo, its artwork and its music
