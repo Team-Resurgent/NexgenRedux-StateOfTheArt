@@ -31,4 +31,4 @@ The script is `media/sota/main/main.as`. To run it from a clone, put a `nexgen.e
 
 The HD look has smoothed edges, a soft glow or shadow round the dancers, curved outlines and blended movement in three of the dances, smooth colour gradients, a shimmer where the yellow rings overlap, a slow camera drift, flashes between parts and dancers that sway in front of their background.
 
-On the original Xbox it shows a plainer look, with the `_sd` pictures that `tools/xbox.py` makes at half size: the console has 64 MB.
+On the original Xbox it shows a plainer look, with half-size `_sd` pictures: the console has 64 MB.

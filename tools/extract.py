@@ -113,7 +113,7 @@ def unpack(data):
 save("music.mod", tracks(5, 7))
 save("intro.bin", shapes.intro(disk[0x3FEBC - 0x3EC00:2 * TRACK], tracks(2, 3), tracks(12, 6)))
 
-# The credits card. The four word cards before it are redrawn for a wide screen by cards_hd.ps1.
+# The credits card. The demo shows an HD one.
 code = tracks(21, 1)
 png(ROOT / "art" / "card5.png", 352, 290, pixels(unpack(code[0x996:]), 1, 352, 290), rgb([0x000, 0xDEF]))
 
@@ -166,7 +166,7 @@ wide = bytearray(1024 * 512)
 for y in range(512):
     for u in range(768):
         wide[y * 1024 + u] = ring(u - 64, y)
-# Kept out of the assets: the demo shows pattern_hd.png, which tools/pattern_hd.py makes from this.
+# Into art/, for reference: the demo shows pattern_hd.png, made from this.
 png(ROOT / "art" / "pattern.png", 1024, 512, wide, bytes([0, 0, 0, 255, 255, 255]))
 
 # The main soundtrack sits behind its replay code; its last samples load later, from track 60.
@@ -268,7 +268,7 @@ def shade(name, plane):
     while not any(rows[-1]):
         rows.pop()
     rows += [row[22:] + row[:22] for row in rows[-24:][:290 - len(rows)]]
-    # Into art/: tools/shades_hd.py makes the ones the demo shows from these.
+    # Into art/, for reference: the demo shows HD ones made from these.
     png(ROOT / "art" / name, 352, 290, pixels(b"".join(rows), 1, 352, 290), bytes([255, 255, 255, 128, 128, 128]))
 
 
@@ -347,7 +347,7 @@ for row in range(47):
 screen += bytes(2)
 planes = b"".join(screen[plane * 0x3020 + 2 + 44 * y:plane * 0x3020 + 46 + 44 * y]
                   for plane in range(2) for y in range(280))
-# Kept out of the assets, like the ring pattern: tools/end_hd.py makes end_hd.png from this.
+# Into art/, for reference, like the ring pattern: the demo shows end_hd.png, made from this.
 png(ROOT / "art" / "end.png", 352, 280, pixels(planes, 2, 352, 280), rgb([0x000, 0xFFF, 0xABE, 0xFFF]))
 
 
