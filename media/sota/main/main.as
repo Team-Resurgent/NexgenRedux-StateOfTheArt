@@ -179,7 +179,7 @@ class Main : Screen
     Pictures endings;
     Packed@ endingSteps;
     Packed@ endingPaths;
-    Texture@ closing = Assets::texture("asset:end.png");
+    Texture@ closing = Assets::texture("asset:end_hd.png");
     array<Vec2> endingCorners;
     array<uint> endingMasks;
     int endingShown = -1;
