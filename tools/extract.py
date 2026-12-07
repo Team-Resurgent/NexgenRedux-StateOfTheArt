@@ -229,14 +229,23 @@ pictures, colours = grid.convert(tracks(101, 2), tracks(103, 5))
 save("grid.bin", shapes.pack(pictures))
 save("grid.colours", colours)
 
+def shade(name, plane):
+    """A half-brite background, 352x290 in one plane. Its bottom 7 or 8 rows are blank on the disk, which shows as a
+    bright strip, so they are filled with the rows above them, mirrored."""
+    rows = [plane[y * 44:(y + 1) * 44] for y in range(290)]
+    while not any(rows[-1]):
+        rows.pop()
+    rows += rows[::-1][:290 - len(rows)]
+    png(name, 352, 290, pixels(b"".join(rows), 1, 352, 290), bytes([255, 255, 255, 128, 128, 128]))
+
+
 # The half-brite part, and its four background patterns (loaded earlier by the demo, from tracks 91 to 100).
 code = tracks(108, 1)
 save("brite.bin", shapes.pack(brite.convert(code)))
 save("brite.pal", struct.pack(">32H", *brite.palette(code)))
 raw = tracks(91, 10)
 for number in range(4):
-    png(f"brite{number}.png", 352, 290, pixels(raw[number * 0x31D8:(number + 1) * 0x31D8], 1, 352, 290),
-        bytes([255, 255, 255, 128, 128, 128]))
+    shade(f"brite{number}.png", raw[number * 0x31D8:(number + 1) * 0x31D8])
 
 # The blue part: a dancer over two moving copies of the striped part's pattern. Every 11th picture its script jumps
 # to another place in one of three animations.
@@ -259,8 +268,7 @@ save("brown.bin", shapes.pack(brite.later_convert(code)))
 save("brown.pal", struct.pack(">32H", *brite.later_palette(code)))
 raw = tracks(118, 9) + bytes(4 * 0x31D8 - 9 * TRACK)
 for number in range(4):
-    png(f"brown{number}.png", 352, 290, pixels(raw[number * 0x31D8:(number + 1) * 0x31D8], 1, 352, 290),
-        bytes([255, 255, 255, 128, 128, 128]))
+    shade(f"brown{number}.png", raw[number * 0x31D8:(number + 1) * 0x31D8])
 
 # The half-brite effect a third time, over the same patterns.
 code = tracks(127, 7)
