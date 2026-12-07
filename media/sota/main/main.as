@@ -18,6 +18,7 @@ const int BROWN_END = BLUE_END + 715;    // the half-brite echoes again
 const int FIRE_END = BROWN_END + 1618;   // and a third time, longer
 const int MIRROR_END = FIRE_END + 816;   // layered shapes, between white flashes
 const int LAST_END = MIRROR_END + 1041;  // half-brite echoes once more, paling to white
+const int FINALE_END = LAST_END + 1385;  // the long last dance
 const int MUSIC_AT = 110;         // estimated: the original starts it once its tracks have loaded
 
 // The intro's pictures, already cut into trapezoids by tools/shapes.py.
@@ -133,6 +134,11 @@ class Main : Screen
     array<Vec2> lastCorners;
     array<uint> lastMasks;
     int lastShown = -1;
+    Pictures finales;
+    Packed@ finaleColours;
+    array<Vec2> finaleCorners;
+    array<uint> finaleMasks;
+    int finaleShown = -1;
     Pictures blues;
     Packed@ bluePaths;
     array<Texture@> blueMasks = { Assets::picture(960, 720), Assets::picture(960, 720), Assets::picture(960, 720) };
@@ -176,6 +182,9 @@ class Main : Screen
         lastPalette.bigEndian = true;
         for (uint i = 0; i < 64; i++)
             lastColours.insertLast(lastPalette.readU16());
+        finales.load("asset:finale.bin");
+        @finaleColours = Packed(Assets::read("asset:finale.colours"));
+        finaleColours.bigEndian = true;
         blues.load("asset:blue.bin");
         @bluePaths = Packed(Assets::read("asset:blue.paths"));
         bluePaths.bigEndian = true;
@@ -205,8 +214,9 @@ class Main : Screen
             playing = true;
         }
         // Past what is ported: start again.
-        if (vblank >= LAST_END)
+        if (vblank >= FINALE_END)
         {
+            finaleShown = -1;
             lastShown = -1;
             mirrorShown = -1;
             fireShown = -1;
@@ -272,6 +282,11 @@ class Main : Screen
     void draw(Canvas@ c)
     {
         c.design(1280, 720);
+        if (vblank >= LAST_END)
+        {
+            drawFinale(c);
+            return;
+        }
         if (vblank >= MIRROR_END)
         {
             drawLast(c);
@@ -698,6 +713,33 @@ class Main : Screen
                 triangles[i * 6 + 5] = i * 4 + 3;
             }
             c.mesh(null, points, points, White, triangles, colors);
+        }
+    }
+
+    void drawFinale(Canvas@ c)
+    {
+        int tick = (vblank - LAST_END) / 2;
+        if (tick >= int(finales.frames.length()))
+            tick = finales.frames.length() - 1;
+        if (tick != finaleShown)
+        {
+            finales.decode(tick, finaleCorners, finaleMasks);
+            finaleShown = tick;
+        }
+        c.rect(0, 0, 1280, 720, Color(0, 0, 0));
+        finaleColours.position = tick * 290 * 2;
+        for (uint y = 0; y < 290; y++)
+            c.rect(160, y * 720.0f / 290, 960, 720.0f / 290, amiga(finaleColours.readU16()));
+
+        // The other bitplanes show the same drawing a pixel right, a line up and both: all black.
+        array<uint> black = { 0, 0 };
+        array<Vec2> offset(finaleCorners.length());
+        for (uint copy = 0; copy < 3; copy++)
+        {
+            float x = copy != 1 ? 960.0f / 352 : 0, y = copy != 0 ? -720.0f / 290 : 0;
+            for (uint i = 0; i < offset.length(); i++)
+                offset[i] = Vec2(finaleCorners[i].x + x, finaleCorners[i].y + y);
+            fill(c, offset, finaleMasks, black, 0);
         }
     }
 

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import brite
 import echo
+import finale
 import grid
 import mirror
 import shapes
@@ -278,3 +279,8 @@ pictures, flags = brite.fourth_convert(code)
 save("last.bin", shapes.pack(pictures))
 save("last.flags", flags)
 save("last.pal", struct.pack(">64H", *brite.fourth_palettes(code)))
+
+# The long last dance.
+code = tracks(146, 8)
+save("finale.bin", shapes.pack(finale.convert(code)))
+save("finale.colours", finale.colours(code))
