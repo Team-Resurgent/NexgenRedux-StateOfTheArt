@@ -25,7 +25,7 @@ belong to its authors.
 
 The script is `media/sota/main/main.as`. To run it from a clone, put a `nexgen.exe` built from [Nexgen Redux](https://github.com/Team-Resurgent/NexgenRedux) in this folder.
 
-`tools/extract.py` remakes the files in `media/sota/main/asset` from `disk/Stateart.adf`; it needs ffmpeg.
+`tools/extract.py` remakes the files in `media/sota/main/asset` from the original demo's disk image, which is not in this repository: put your own copy at `disk/Stateart.adf`. It needs ffmpeg.
 
 **Flashing images:** like the original, the ending strobes quickly for about 20 seconds.
 

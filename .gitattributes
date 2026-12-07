@@ -1,3 +1,2 @@
 # The extracted assets are binary, whatever git would guess.
 media/sota/main/asset/* binary
-disk/* binary
